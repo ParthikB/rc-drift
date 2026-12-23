@@ -2,9 +2,13 @@
 
 Drive an RC drift car on your real floor with a Meta Quest 3. It runs in the Quest browser using WebXR, so there is nothing to install on the headset.
 
+**[Play it now: parthikb.github.io/rc-drift](https://parthikb.github.io/rc-drift/)**
+
+Open that link in your Quest browser, press **Drive on my floor**, then point at the floor and pull the right trigger. On a computer, the same link opens a preview you can drive with the keyboard.
+
 ![A blue RC car drifting across a wooden floor in the computer preview, leaving smoke and tyre marks](screenshot.jpg)
 
-## Play
+## Run it from your computer
 
 You need Python 3 and OpenSSL on your computer, and a Quest on the same Wi-Fi.
 
