@@ -1,0 +1,4 @@
+# Certificate and private key made by start.py
+.cert/
+__pycache__/
+.DS_Store
