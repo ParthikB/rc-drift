@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC Drift</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #dfe3e6; color: #15181c; font: 500 16px/1.45 "Avenir Next", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  canvas { display: block; }
+  .panel { position: fixed; left: 28px; top: 24px; max-width: 330px; }
+  h1 { margin: 0 0 4px; font-size: 34px; line-height: 1.1; font-weight: 800; font-style: italic; letter-spacing: -.02em; }
+  p { margin: 0; }
+  button { margin-top: 16px; padding: 16px 28px; border: 0; border-radius: 8px; background: #e5261f; color: #fff; font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; }
+  button:hover { background: #c81c16; }
+  button:focus-visible { outline: 3px solid #15181c; outline-offset: 3px; }
+  button:disabled { opacity: .6; }
+  [hidden] { display: none; }
+  .keys { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 28px; display: flex; flex-wrap: wrap; gap: 6px 22px; background: rgba(20,23,28,.86); color: #e9ecef; font-size: 15px; }
+  .keys b { color: #ffcf5c; font-weight: 700; }
+  .in-ar .panel, .in-ar .keys { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="panel">
+  <h1>RC Drift</h1>
+  <p id="status">Loading…</p>
+  <button id="enter" hidden>Drive on my floor</button>
+</div>
+<div class="keys">
+  <span><b>W</b> throttle</span><span><b>A D</b> steer</span><span><b>S</b> brake, reverse</span><span><b>Space</b> handbrake</span>
+  <span><b>C</b> cone</span><span><b>P</b> paint</span><span><b>R</b> reset</span>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
