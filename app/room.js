@@ -79,10 +79,11 @@ export class Room {
     for (const { kind, item, label, at } of seen) {
       matrix.fromArray(at);
       if (kind === 'mesh') {
+        if (!item.vertices?.length || !item.indices?.length) continue; // still being scanned
         const v = new THREE.BufferAttribute(Float32Array.from(item.vertices), 3).applyMatrix4(matrix);
         if (/global/.test(label)) { scans.push({ v: v.array, index: item.indices }); continue; }
         shapes.push({ kind, item, label, points: Array.from({ length: v.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(v, i)) });
-      } else if (item.polygon.length > 2) {
+      } else if (item.polygon?.length > 2) {
         shapes.push({ kind, item, label, points: [...item.polygon].map(q => new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(matrix)) });
       }
     }
@@ -131,7 +132,7 @@ export class Room {
     // The whole-room mesh adds what has no label: boxes, chairs, table legs.
     for (const { v, index } of scans) {
       const floor = meshFloor(v, index, this.floorY);
-      for (const h of SLICES) walls.push(...slice(v, index, floor + h));
+      for (const h of SLICES) for (const w of slice(v, index, floor + h)) walls.push(w);
       const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(v, 3));
       g.setIndex(above(v, index, floor + 0.04));
       const m = new THREE.Mesh(g, this.hide); m.renderOrder = -10; this.occluders.add(m);

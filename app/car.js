@@ -82,6 +82,15 @@ export function weld(group) {
   }
 }
 
+// Bake flat colours into the shapes, so parts that differ only in colour are drawn together.
+function bake(group, colours, material) {
+  for (const m of group.children) {
+    if (!colours.includes(m.material)) continue;
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(), n = g.attributes.position.count, c = m.material.color.toArray();
+    m.geometry = g.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => c[i % 3]), 3)); m.material = material;
+  }
+}
+
 function paintTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 512; canvas.height = 1024;
@@ -90,6 +99,7 @@ function paintTexture() {
   map.anisotropy = 8;
   const draw = p => {
     const g = canvas.getContext('2d');
+    if (p.police) { g.fillStyle = p.second; g.fillRect(0, 0, 512, 1024); g.fillStyle = p.base; g.fillRect(0, 395, 512, 330); map.needsUpdate = true; return; }
     g.fillStyle = p.base; g.fillRect(0, 0, 512, 1024);
     const slash = (y, h, color) => {
       g.fillStyle = color; g.beginPath();
@@ -106,7 +116,7 @@ function paintTexture() {
 function decal(text) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const g = c.getContext('2d');
-  g.font = 'italic 900 104px "Arial Black", Arial, sans-serif';
+  g.font = `italic 900 ${text.length > 3 ? 58 : 104}px "Arial Black", Arial, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 14; g.strokeStyle = '#111'; g.strokeText(text, 128, 68);
   g.fillStyle = '#fff'; g.fillText(text, 128, 68);
@@ -122,9 +132,11 @@ function glowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-export function createCar() {
-  const root = new THREE.Group(), body = new THREE.Group();
-  root.add(body);
+// simple: far fewer things to draw, for cars that come in numbers. It can't be repainted.
+export function createCar({ paints = PAINTS, number = '07', simple = false } = {}) {
+  // root stays flat on the floor. tilt holds the car itself, which climbs, leans and flies.
+  const root = new THREE.Group(), tilt = new THREE.Group(), body = new THREE.Group();
+  root.add(tilt); tilt.add(body); tilt.rotation.order = 'YXZ';
   const paint = paintTexture();
   const mat = {
     paint: new THREE.MeshPhysicalMaterial({ map: paint.map, roughness: 0.38, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08 }),
@@ -139,6 +151,9 @@ export function createCar() {
     head: new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#eaf3ff', emissiveIntensity: 2 }),
     tail: new THREE.MeshStandardMaterial({ color: '#500', emissive: '#ff1408', emissiveIntensity: 0.8 }),
   };
+  const plain = simple && new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.15 }), flats = [mat.trim, mat.black, mat.void, mat.tyre, mat.rim, mat.accent];
+  if (simple) { mat.trim.color.set(paints[0].base); mat.accent.color.set(paints[0].stripe); }
+  const join = group => { if (simple) bake(group, flats, plain); weld(group); };
   // Bands of light sweep along the gold, and it flashes as it turns.
   const shine = { shineNow: { value: 0 }, shineFlash: { value: 0 } };
   mat.gold.onBeforeCompile = s => {
@@ -173,7 +188,7 @@ export function createCar() {
     const bezel = box(0.042, 0.0135, 0.012, mat.void, 0.056 * s, 0.0525, 0.2035); bezel.rotation.copy(lamp.rotation);
     box(0.040, 0.010, 0.006, mat.tail, 0.055 * s, 0.069, -0.2125).rotation.y = -0.1 * s;
     box(0.022, 0.0015, 0.030, mat.void, 0.038 * s, 0.0795, 0.108).rotation.x = -0.02; // bonnet vent
-    const num = add(body, new THREE.PlaneGeometry(0.066, 0.033), mat.number ??= decal('07'), 0.0896 * s, 0.049, 0.018);
+    const num = add(body, new THREE.PlaneGeometry(0.066, 0.033), mat.number ??= decal(number), 0.0896 * s, 0.049, 0.018);
     num.rotation.y = Math.PI / 2 * s; num.castShadow = false;
     for (const z of [CAR.front, -CAR.rear]) {
       const well = add(body, new THREE.CylinderGeometry(0.0355, 0.0355, 0.03, 28), mat.void, 0.0775 * s, R + 0.002, z);
@@ -206,37 +221,52 @@ export function createCar() {
   const wheels = [];
   for (const [x, z] of [[1, CAR.front], [-1, CAR.front], [1, -CAR.rear], [-1, -CAR.rear]]) {
     const pivot = new THREE.Group(), spin = new THREE.Group();
-    pivot.position.set(0.083 * x, R, z); pivot.add(spin); root.add(pivot);
+    pivot.position.set(0.083 * x, R, z); pivot.add(spin); tilt.add(pivot);
     add(spin, tyre, mat.tyre); add(spin, disc, mat.void); add(spin, rimRing, mat.rim, 0.0125 * x);
     for (let i = 0; i < 6; i++) add(spin, spoke, mat.rim, 0.0105 * x).rotation.x = i * Math.PI / 3;
     add(spin, new THREE.SphereGeometry(0.0045, 10, 8), mat.accent, 0.0125 * x);
-    weld(spin); wheels.push({ pivot, spin });
+    join(spin); wheels.push({ pivot, spin });
   }
-  weld(body); weld(antenna);
+  join(body); join(antenna);
   const painted = body.children.filter(m => m.material === mat.paint || m.material === mat.trim).map(m => [m, m.material]);
 
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.62).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, opacity: 0.55 }));
-  glow.position.y = 0.003; glow.renderOrder = 2; root.add(glow);
+  const under = new THREE.Group(); root.add(under); // the light and the dark on the ground below
+  glow.position.y = 0.003; glow.renderOrder = 2; under.add(glow);
+
+  // The dark where the car all but touches the floor, whatever the light: under the body, and tighter at each tyre.
+  const contact = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.62).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, uniforms: { near: { value: 1 } },
+    vertexShader: 'varying vec2 at; void main() { at = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: `varying vec2 at; uniform float near;
+      float patch_(vec2 p, vec2 size, float blur) { vec2 e = smoothstep(vec2(-blur), vec2(blur), size - abs(p)); return e.x * e.y; }
+      void main() {
+        float body = patch_(at, vec2(.084, .200), .052) * .50, z = at.y > 0. ? at.y - ${CAR.front.toFixed(4)} : at.y + ${CAR.rear.toFixed(4)};
+        float tyre = patch_(vec2(abs(at.x) - .083, z), vec2(.012, .011), .013) * .85, a = (1. - (1. - body) * (1. - tyre)) * near;
+        if (a < .004) discard; gl_FragColor = vec4(0., 0., 0., a);
+      }`,
+  }));
+  contact.position.y = 0.0014; under.add(contact);
 
   let paintIndex = -1, golden = false, rainbow = false;
   const setPaint = i => {
-    paintIndex = (i + PAINTS.length) % PAINTS.length;
-    const p = PAINTS[paintIndex];
+    paintIndex = (i + paints.length) % paints.length;
+    const p = paints[paintIndex];
     paint.draw(p); mat.trim.color.set(p.base); mat.accent.color.set(p.stripe); if (!golden) glow.material.color.set(p.glow);
   };
   setPaint(0);
 
-  let sway = 0, swayV = 0;
+  let sway = 0, swayV = 0, shine_ = 0.55;
   return {
-    root, setPaint, nextPaint: () => setPaint(paintIndex + 1), gold: mat.gold,
-    get glowColor() { return PAINTS[paintIndex].glow; },
+    root, body, tilt, setPaint, nextPaint: () => setPaint(paintIndex + 1), gold: mat.gold,
+    get glowColor() { return paints[paintIndex].glow; },
     // The underglow swells with the drift (level 0 to 5) and the beat, and cycles colours at full heat.
     setHeat(level, hue, beat) {
-      glow.scale.setScalar(1 + level * (0.05 + beat * 0.05)); glow.material.opacity = Math.min(1, 0.55 + level * (0.05 + beat * 0.04));
+      glow.scale.setScalar(1 + level * (0.05 + beat * 0.05)); shine_ = Math.min(1, 0.55 + level * (0.05 + beat * 0.04));
       const all = level > 4.4 && !golden;
       if (all) glow.material.color.setHSL(hue, 1, 0.55);
-      else if (rainbow && !golden) glow.material.color.set(PAINTS[paintIndex].glow);
+      else if (rainbow && !golden) glow.material.color.set(paints[paintIndex].glow);
       rainbow = all;
     },
     setGold(on, dt) {
@@ -244,21 +274,27 @@ export function createCar() {
       if (on === golden) return;
       golden = on; shine.shineFlash.value = 1;
       for (const [m, normal] of painted) m.material = on ? mat.gold : normal;
-      mat.rim.color.set(on ? '#ffc43a' : '#e9ebee'); glow.material.color.set(on ? '#ffb700' : PAINTS[paintIndex].glow);
+      mat.rim.color.set(on ? '#ffc43a' : '#e9ebee'); glow.material.color.set(on ? '#ffb700' : paints[paintIndex].glow);
     },
     get paint() { return paintIndex; },
-    sync(car, input, dt) {
+    // ground: the height and steepness of whatever is below the car.
+    sync(car, input, dt, ground = null) {
       root.position.set(car.x, 0, car.z);
       root.rotation.y = car.yaw;
       root.scale.setScalar(car.scale);
+      tilt.position.y = car.y; tilt.rotation.set(-Math.atan(car.pitch), 0, Math.atan(car.roll));
+      // The shadow and the glow stay on the ground, and fade as the car leaves it.
+      const h = ground ? ground.h / car.scale : 0, near = 1 / (1 + Math.max(0, car.y - h) * 14), s = Math.sin(car.yaw), c = Math.cos(car.yaw);
+      under.position.y = h; under.rotation.set(ground ? -Math.atan(ground.gx * s + ground.gz * c) : 0, 0, ground ? Math.atan(ground.gx * c - ground.gz * s) : 0);
+      contact.material.uniforms.near.value = near * near; glow.material.opacity = shine_ * (0.35 + 0.65 * near);
       body.rotation.set(-car.accelForward * 0.010, 0, car.accelLeft * 0.012);
       wheels.forEach(({ pivot, spin }, i) => {
         pivot.rotation.y = i < 2 ? car.steer : 0;
         spin.rotation.x = i < 2 ? car.frontTurn : car.wheelTurn;
       });
       mat.tail.emissiveIntensity = input.brake > 0.05 || input.handbrake ? 4 : 0.8;
-      const h = Math.min(dt, 0.03);
-      swayV += (car.accelLeft * 14 - sway * 420 - swayV * 7) * h; sway += swayV * h;
+      const step = Math.min(dt, 0.03);
+      swayV += (car.accelLeft * 14 - sway * 420 - swayV * 7) * step; sway += swayV * step;
       antenna.rotation.set(-0.12 - car.accelForward * 0.02, 0, THREE.MathUtils.clamp(sway, -0.7, 0.7));
     },
   };

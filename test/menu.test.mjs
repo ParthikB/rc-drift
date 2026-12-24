@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MENU_H, MENU_W, cm, itemAt, menuItems } from '../app/menu.js';
 
-const items = menuItems({ paints: [{}, {}, {}, {}, {}], paint: 2, size: 1, height: 0, scanned: true, bounds: true, powersOn: true, musicOn: false });
+const items = menuItems({ paints: [{}, {}, {}, {}, {}], paint: 2, size: 1, height: 0, scanned: true, bounds: true, powersOn: true, policeOn: true, musicOn: false, tint: 0, level: 1 });
 
 test('buttons fit the panel, never overlap, and are big enough to point at', () => {
   for (const a of items) {
@@ -17,6 +17,6 @@ test('pointing finds the right button', () => {
 });
 
 test('shows the current choices and height', () => {
-  assert.deepEqual(items.filter(i => i.on).map(i => i.id), ['paint2', 'size1', 'bounds', 'powers']);
+  assert.deepEqual(items.filter(i => i.on).map(i => i.id), ['paint2', 'size1', 'bounds', 'tint0', 'level1', 'powers', 'police']);
   assert.deepEqual([0, -0.0001, 0.015, -0.02].map(cm), ['0.0 cm', '0.0 cm', '+1.5 cm', '-2.0 cm']);
 });

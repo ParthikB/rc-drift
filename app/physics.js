@@ -23,23 +23,40 @@ export const TUNE = {
   iceSpin: 2.6,                      // and spinning is damped harder, so it stays catchable
   steer: 0.56, steerLimit: 1.0, steerRate: 11,
   gyro: 0.92, yawDamp: 0.055,       // the drift gyro real RC drift cars carry
+  gravity: 4.5,                     // m/s² in the air: less than half the real thing, so jumps have time to be fun
+  spring: 1750, damper: 29,         // each wheel's suspension, per unit of mass
+  tilt: 0.0175, lean: 0.006,        // how hard it is to pitch and roll, per unit of mass
 };
+
+// Where the car can touch the ground: four wheels, then its belly, nose and tail. Side, along, and clearance.
+const TOUCH = [[0.083, CAR.front, 0], [-0.083, CAR.front, 0], [0.083, -CAR.rear, 0], [-0.083, -CAR.rear, 0], [0, 0, 0.014], [0, 0.2, 0.022], [0, -0.2, 0.022]];
+const under = { h: 0, gx: 0, gz: 0 };
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export class DriftCar {
-  constructor() { this.scale = 1; this.place(0, 0, 0); }
+  // tune: anything in TUNE that this car does differently.
+  constructor(tune) { this.scale = 1; this.tune = tune ? { ...TUNE, ...tune } : TUNE; this.place(0, 0, 0); }
 
   place(x, z, yaw) {
     Object.assign(this, {
       x, z, yaw, vx: 0, vz: 0, yawRate: 0, wheel: 0, steer: 0,
       forward: 0, left: 0, speed: 0, slip: 0, hitX: 0, hitZ: 0, rearSlip: 0, frontSlip: 0,
       accelForward: 0, accelLeft: 0, wheelTurn: 0, frontTurn: 0, impact: 0,
+      // Off the floor: height, slope nose to tail and side to side, and seconds since anything touched the ground.
+      y: 0, vy: 0, pitch: 0, pitchRate: 0, roll: 0, rollRate: 0, flight: 0, landing: null, gripF: 1, gripR: 1, riding: false,
     });
   }
 
-  update(dt, input, walls = []) {
-    this.impact = 0;
+  get raised() { return this.y > 0.012; }
+
+  // course: the ramps, if there are any.
+  update(dt, input, walls = [], course = null) {
+    this.impact = 0; this.landing = null;
+    // Flat floor needs none of the up-and-down work.
+    const riding = !!course && (this.y > 1e-3 || this.flight > 0 || course.near(this.x, this.z, 0.5 * this.scale + this.speed * dt));
+    if (!riding && this.riding) Object.assign(this, { y: 0, vy: 0, pitch: 0, pitchRate: 0, roll: 0, rollRate: 0, flight: 0, gripF: 1, gripR: 1 });
+    this.riding = riding;
     const n = Math.max(1, Math.round(clamp(dt, 0, 0.1) / STEP));
     // A scanned room has thousands of segments, so only test the ones within reach this frame.
     const reach = (CAR.length + this.speed * dt) * this.scale + 0.2;
@@ -50,12 +67,13 @@ export class DriftCar {
     });
     for (let i = 0; i < n; i++) {
       this.#tyres(STEP, input);
+      if (riding) this.#ride(STEP, input, course);
       if (i % 2) this.#collide(walls);
     }
   }
 
   #tyres(dt, { throttle = 0, brake = 0, steer = 0, handbrake = false, nitro = false, ice = false }) {
-    const T = TUNE, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    const T = this.tune, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     const u = this.vx * s + this.vz * c;         // forward speed
     const v = this.vx * c - this.vz * s;         // leftward speed
     const r = this.yawRate, speed = Math.hypot(u, v);
@@ -68,7 +86,7 @@ export class DriftCar {
 
     // Weight moves to the rear under power and to the front under braking.
     const shift = clamp(this.accelForward * 0.018, -0.1, 0.1);
-    const loadF = (0.49 - shift) * G, loadR = (0.51 + shift) * G;
+    const loadF = (0.49 - shift) * G * this.gripF, loadR = (0.51 + shift) * G * this.gripR;
 
     // Front tyres roll freely, so they only push sideways.
     const cd = Math.cos(this.steer), sd = Math.sin(this.steer);
@@ -98,7 +116,7 @@ export class DriftCar {
 
     if (nitro && u < T.nitroTop) fu += T.nitro * throttle;
     const drag = T.drag * (ice ? T.iceDrag : 1);
-    fu -= drag * u + T.roll * Math.tanh(u * 8);
+    fu -= drag * u + T.roll * Math.tanh(u * 8) * this.gripR;
     fv -= drag * v;
 
     this.vx += (fu * s + fv * c) * dt;
@@ -120,6 +138,31 @@ export class DriftCar {
     this.frontTurn += u / CAR.wheelRadius * dt;
   }
 
+  // Springs at each wheel follow the ground, and let go when it drops away. That is all a jump is.
+  #ride(dt, { throttle = 0, brake = 0 }, course) {
+    const T = this.tune, k = this.scale, s = Math.sin(this.yaw), c = Math.cos(this.yaw), sag = T.gravity / (4 * T.spring);
+    let lift = 0, tip = 0, lean = 0, ax = 0, az = 0, front = 0, rear = 0;
+    for (let i = 0; i < TOUCH.length; i++) {
+      const [side, along, clear] = TOUCH[i], high = this.y + this.pitch * along + this.roll * side + clear;
+      course.surface(this.x + (c * side + s * along) * k, this.z + (c * along - s * side) * k, (high + 0.05) * k, under);
+      const deep = under.h / k - high + (i < 4 ? sag : 0); if (deep <= 0) continue;
+      const rise = under.gx * this.vx + under.gz * this.vz, push = Math.max(0, T.spring * deep - T.damper * (this.vy + this.pitchRate * along + this.rollRate * side - rise));
+      lift += push; tip += push * along; lean += push * side; ax -= push * under.gx; az -= push * under.gz;
+      if (i < 2) front = 1; else if (i < 4) rear = 1;
+    }
+    this.gripF = front; this.gripR = rear;
+    if (lift > 0) { if (this.flight > 0.05) this.landing = { time: this.flight, drop: -this.vy, tilt: Math.abs(tip) / lift }; this.flight = 0; }
+    else {
+      this.flight += dt;
+      // In the air it levels itself along its path. Like a real RC car, throttle lifts the nose and brakes drop it.
+      const want = clamp(this.vy / Math.max(this.speed, 1), -0.5, 0.5) * 0.6 + throttle * 0.06 - brake * 0.22;
+      tip += ((want - this.pitch) * 30 - this.pitchRate * 7) * T.tilt; lean -= (this.roll * 40 + this.rollRate * 9) * T.lean;
+    }
+    this.vx += ax * dt; this.vz += az * dt; this.vy += (lift - T.gravity) * dt; this.y += this.vy * dt;
+    this.pitchRate += tip / T.tilt * dt; this.pitch = clamp(this.pitch + this.pitchRate * dt, -1, 1);
+    this.rollRate += lean / T.lean * dt; this.roll = clamp(this.roll + this.rollRate * dt, -0.8, 0.8);
+  }
+
   // The body is three circles along its length; walls are floor-level line segments.
   #collide(walls) {
     const rad = CAR.width / 2 * this.scale;
@@ -134,6 +177,8 @@ export class DriftCar {
         let nx = px - (w.ax + ex * t), nz = pz - (w.az + ez * t);
         const d = Math.hypot(nx, nz);
         if (d >= rad || d < 1e-9) continue;
+        // A ramp's side is only as high as the ramp: no wall to a car that is up on it, or above it.
+        if (w.ramp && ((this.y + this.pitch * off + 0.04) * this.scale > w.ha + (w.hb - w.ha) * t || w.ramp.has(this.x, this.z))) continue;
         nx /= d; nz /= d;
         this.x += nx * (rad - d); this.z += nz * (rad - d);
 

@@ -116,7 +116,7 @@ export class Sound {
     const c = this.ctx = new Ctx();
     c.resume();
     this.pan = new PannerNode(c, { panningModel: 'HRTF', refDistance: 0.8, rolloffFactor: 0.9 });
-    const master = new GainNode(c, { gain: 0.8 });
+    const master = this.out = new GainNode(c, { gain: 0.8 });
     const mix = new DynamicsCompressorNode(c);
     this.pan.connect(master).connect(mix).connect(c.destination);
     this.music.start(c, mix);
@@ -234,6 +234,9 @@ export class Sound {
     const f = 392 * 2 ** ([0, 2, 4, 7, 9][streak % 5] / 12 + Math.min(2, Math.floor(streak / 5)));
     this.#hiss('bandpass', 1900, 500, 0.1, 0.7 * gain, { Q: 0.8 }); this.#note(f, f * 1.02, 0.22, 0.22 * gain, { type: 'triangle' }); this.#note(f * 2, f * 2, 0.16, 0.08 * gain, { at: 0.03 });
   }
+
+  jump(power = 1) { this.#hiss('bandpass', 350, 1500, 0.32, 0.3 * power, { Q: 1.6 }); }
+  land(power = 1) { this.thud(0.5 + power * 0.5); this.#hiss('bandpass', 1300, 500, 0.14, 0.22 * power, { Q: 1.2 }); this.#note(150, 62, 0.16, 0.3 * power); }
 
   portalOpen() { this.#hiss('bandpass', 200, 3200, 0.7, 0.6, { Q: 4 }); this.#note(90, 520, 0.7, 0.3, { type: 'sawtooth' }); this.#note(1175, 2349, 0.5, 0.07, { at: 0.2 }); }
   warp() {

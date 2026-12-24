@@ -10,6 +10,11 @@
   body { margin: 0; overflow: hidden; background: #dfe3e6; color: #15181c; font: 500 16px/1.45 "Avenir Next", Roboto, "Helvetica Neue", Arial, sans-serif; }
   canvas { display: block; }
   .panel { position: fixed; left: 28px; top: 24px; max-width: 330px; }
+  .news { position: fixed; right: 28px; top: 24px; width: 330px; max-width: calc(100vw - 56px); padding: 14px 18px 16px; border-radius: 10px; background: rgba(255,255,255,.88); font-size: 15px; }
+  .news h2 { margin: 0 0 8px; font-size: 17px; font-weight: 700; }
+  .news ul { margin: 0; padding-left: 18px; }
+  .news li + li { margin-top: 6px; }
+  #problem { margin-top: 12px; font-size: 13px; color: #8a1712; overflow-wrap: anywhere; }
   h1 { margin: 0 0 4px; font-size: 34px; line-height: 1.1; font-weight: 800; font-style: italic; letter-spacing: -.02em; }
   p { margin: 0; }
   button { margin-top: 16px; padding: 16px 28px; border: 0; border-radius: 8px; background: #e5261f; color: #fff; font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; }
@@ -19,7 +24,8 @@
   [hidden] { display: none; }
   .keys { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 28px; display: flex; flex-wrap: wrap; gap: 6px 22px; background: rgba(20,23,28,.86); color: #e9ecef; font-size: 15px; }
   .keys b { color: #ffcf5c; font-weight: 700; }
-  .in-ar .panel, .in-ar .keys { display: none; }
+  .in-ar .panel, .in-ar .news, .in-ar .keys { display: none; }
+  @media (max-width: 760px) { .news { top: auto; right: auto; left: 28px; bottom: 100px; } }
 </style>
 <script type="importmap">
 { "imports": {
@@ -33,10 +39,24 @@
   <h1>RC Drift</h1>
   <p id="status">Loading…</p>
   <button id="enter" hidden>Drive on my floor</button>
+  <p id="problem" hidden></p>
+</div>
+<div class="news">
+  <h2>What's new in version 3</h2>
+  <ul>
+    <li><b>Ramps and jumps:</b> place a kicker or a tabletop from Options. Air time pays, and landing in a drift pays double.</li>
+    <li><b>Police helicopter:</b> it joins at four stars with a searchlight. Swerve hard or hide under a table to lose it.</li>
+    <li><b>Police chase:</b> drift enough and they come through your wall. Drift to fill the Escape bar, then squeeze left grip to keep the pot.</li>
+    <li><b>Wanted stars:</b> last longer for more stars, smarter police, backup cars and a bigger pot. Cars shrink to fit a small room.</li>
+    <li><b>Room light:</b> point at your lamp in Options, and the car's shadow and shine match your room.</li>
+    <li><b>Light colour and brightness:</b> warm, neutral or cool, and dim to bright.</li>
+    <li><b>Planted tyres:</b> softer, more realistic shadows under the car.</li>
+    <li><b>Fixed:</b> the game now comes back after a room scan instead of staying blank.</li>
+  </ul>
 </div>
 <div class="keys">
   <span><b>W</b> throttle</span><span><b>A D</b> steer</span><span><b>S</b> brake, reverse</span><span><b>Space</b> handbrake</span>
-  <span><b>C</b> cone</span><span><b>P</b> paint</span><span><b>R</b> reset</span>
+  <span><b>C</b> cone</span><span><b>J</b> kicker</span><span><b>T</b> tabletop</span><span><b>P</b> paint</span><span><b>R</b> reset</span><span><b>E</b> escape the police</span>
 </div>
 <script type="module" src="main.js"></script>
 </body>

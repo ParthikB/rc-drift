@@ -1,10 +1,12 @@
+import { TINTS, TINT_NAMES } from './light.js';
+
 // Layout and drawing of the Options panel, in canvas pixels.
 
-export const MENU_W = 1100, MENU_H = 1044;
-const LEFT = 60, CONTROLS = 330, RIGHT = 1040, TOP = 190, PITCH = 104, TALL = 84, GAP = 16;
+export const MENU_W = 1100, MENU_H = 1232;
+const LEFT = 60, CONTROLS = 330, RIGHT = 1040, TOP = 190, PITCH = 92, TALL = 82, GAP = 16;
 
-// state: { paints, paint, size, height, scanned, bounds, powersOn, musicOn, sure, total, best }
-export function menuItems({ paints, paint, size, scanned, bounds, powersOn, musicOn, sure }) {
+// state: { paints, paint, size, height, scanned, bounds, powersOn, policeOn, musicOn, tint, level, sure, total, best }
+export function menuItems({ paints, paint, size, scanned, bounds, powersOn, policeOn, musicOn, tint, level, sure }) {
   const row = (line, cells) => {
     const w = (RIGHT - CONTROLS - GAP * (cells.length - 1)) / cells.length;
     return cells.map((c, i) => ({ ...c, x: CONTROLS + i * (w + GAP), y: TOP + line * PITCH, w, h: TALL }));
@@ -15,10 +17,14 @@ export function menuItems({ paints, paint, size, scanned, bounds, powersOn, musi
     ...row(2, ['Large', 'Medium', 'Small'].map((label, i) => ({ id: `size${i}`, label, on: i === size }))),
     ...row(3, [{ id: 'lower', label: 'Lower' }, { id: null }, { id: 'raise', label: 'Raise' }]).filter(c => c.id),
     ...row(4, [{ id: 'cones', label: 'Add' }, { id: 'clear', label: 'Clear' }]),
-    ...row(5, [{ id: 'scan', label: scanned ? 'Rescan' : 'Scan room' }, { id: 'bounds', label: `Boundaries ${bounds ? 'on' : 'off'}`, on: bounds }]),
-    ...row(6, [{ id: 'powers', label: `Power-ups ${powersOn ? 'on' : 'off'}`, on: powersOn }, { id: 'music', label: `Music ${musicOn ? 'on' : 'off'}`, on: musicOn }]),
-    { id: 'reset', label: sure ? 'Really reset?' : 'Reset score', warn: sure, x: LEFT, y: TOP + 7 * PITCH, w: 310, h: TALL },
-    { id: 'close', label: 'Close', x: LEFT + 310 + GAP, y: TOP + 7 * PITCH, w: RIGHT - LEFT - 310 - GAP, h: TALL },
+    ...row(5, [{ id: 'kicker', label: 'Kicker' }, { id: 'table', label: 'Tabletop' }, { id: 'flat', label: 'Clear' }]),
+    ...row(6, [{ id: 'scan', label: scanned ? 'Rescan' : 'Scan room' }, { id: 'bounds', label: `Boundaries ${bounds ? 'on' : 'off'}`, on: bounds }]),
+    { id: 'light', label: 'Set light', x: CONTROLS, y: TOP + 7 * PITCH, w: 326, h: TALL },
+    ...TINTS.map((c, i) => ({ id: `tint${i}`, name: TINT_NAMES[i], swatch: { base: c, stripe: c }, on: i === tint, x: CONTROLS + 342 + i * 128, y: TOP + 7 * PITCH, w: 112, h: TALL })),
+    ...row(8, ['Dim', 'Normal', 'Bright'].map((label, i) => ({ id: `level${i}`, label, on: i === level }))),
+    ...row(9, [{ id: 'powers', label: `Powers ${powersOn ? 'on' : 'off'}`, on: powersOn }, { id: 'police', label: `Police ${policeOn ? 'on' : 'off'}`, on: policeOn }, { id: 'music', label: `Music ${musicOn ? 'on' : 'off'}`, on: musicOn }]),
+    { id: 'reset', label: sure ? 'Really reset?' : 'Reset score', warn: sure, x: LEFT, y: TOP + 10 * PITCH, w: 310, h: TALL },
+    { id: 'close', label: 'Close', x: LEFT + 310 + GAP, y: TOP + 10 * PITCH, w: RIGHT - LEFT - 310 - GAP, h: TALL },
   ];
 }
 
@@ -38,7 +44,7 @@ export function drawMenu(g, w, h, font, state, hover, note) {
   g.fillText(`Score ${state.total.toLocaleString('en-US')}   Best drift ${state.best.toLocaleString('en-US')}`, RIGHT, 92); g.textAlign = 'left';
   const middle = line => TOP + line * PITCH + TALL / 2;
   g.textBaseline = 'middle';
-  ['Car', 'Paint', 'Size', 'Height', 'Cones', 'Room', 'Game'].forEach((label, i) => {
+  ['Car', 'Paint', 'Size', 'Height', 'Cones', 'Ramps', 'Room', 'Light', 'Brightness', 'Game'].forEach((label, i) => {
     g.fillStyle = '#eef1f5'; g.font = `600 38px ${font}`; g.fillText(label, LEFT, middle(i));
   });
   g.textAlign = 'center'; g.font = `700 40px ${font}`; g.fillText(cm(state.height), (CONTROLS + RIGHT) / 2, middle(3));

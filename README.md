@@ -32,11 +32,14 @@ To try it without a headset, open `http://localhost:8080` on your computer. `pyt
 | Left trigger | S | Brake, then reverse |
 | Either stick | A, D | Steer |
 | Right grip | Space | Handbrake |
+| Left grip | E | Escape the police, once the bar is full |
 | A, B, X or Y | | Open or close Options |
 
-**Options** in the headset is a panel you point at. It moves the car, changes its paint and size, raises or lowers it to meet your floor, adds and clears cones, rescans the room, turns boundaries, power-ups and music on or off, and resets the score. The Quest allows one scan each time you enter AR.
+**Options** in the headset is a panel you point at. It moves the car, changes its paint and size, raises or lowers it to meet your floor, adds and clears cones and ramps, matches your room's light, rescans the room, turns boundaries, power-ups, police and music on or off, and resets the score. The Quest allows one scan each time you enter AR.
 
-On a keyboard, **C** drops a cone, **P** changes the paint and **R** resets the car.
+For a car that looks like it's really there, choose **Set light** and point at your lamp or window. The shadow and shine then come from it, and swing round as you drive past. Pick a warm, neutral or cool colour and a brightness to match your room.
+
+On a keyboard, **C** drops a cone, **J** puts a kicker in front of the car and **T** a tabletop, **P** changes the paint and **R** resets the car.
 
 ## Scoring and power-ups
 
@@ -57,17 +60,51 @@ Drive through a floating token to pick up its power. A ring around the car shows
 | Portals | 14 s | Opens two portals on your walls. Drive into one and out of the other. Mid-drift, it counts as a link |
 | Cone rain | 12 s | Cones fall from the ceiling. Smash them for 100 points each |
 
+## Ramps and jumps
+
+Pick **Kicker** or **Tabletop** in Options, point at the floor and pull the right trigger. The stick turns the ramp, and it shows red where it doesn't fit. Pull the trigger on a ramp to pick it up again, and press A when you're done. You can have up to four, and they last until you leave AR.
+
+- **Air time:** 80 points for every tenth of a second, from about a quarter of a second up. Land in a drift, or catch one just after, and it pays double and counts as a link.
+- **In the air:** throttle lifts the nose and the brake drops it. A drift in progress is safe until you land.
+- **Crashes:** hit a wall before you've settled and the jump pays nothing.
+- **Police:** they drive around ramps for now. Jump over a police car for 500 extra points.
+
+Ramps match the car size you've picked, so choose the size first.
+
+## Police chase
+
+Drift enough and a siren starts behind you. One of your walls flashes red and blue, then a police car bursts through it. Without a room scan, it appears on open floor instead.
+
+- **The pot:** everything you score during the chase goes into a pot, multiplied by your wanted stars. Points you banked before the chase are always safe.
+- **Wanted stars:** you gain a star every 11 seconds, up to five. The police get faster, read your slides further ahead, and call for backup: a second car at three stars and a third at five. Each getaway starts your next chase a star higher, up to three. Getting busted takes you back to one.
+- **Helicopter:** at four stars a police helicopter flies in and puts a searchlight on you. The light has a red ring while it can see you. In the light, the Escape bar fills at half speed and smoke doesn't hide you from the police cars. Swerve hard from side to side to slip out, go through a portal, or stop under a table. Tables work if your room scan has them.
+- **Escape:** drift while staying out of reach to fill the Escape bar. When it's full, squeeze the left grip to get away with the pot, or stay for more. A ram knocks the bar back until it's full.
+- **Caught:** if they stay right on you for about two seconds, you're busted and lose the pot.
+- **Room to run:** in a tight room, all the cars shrink while the chase is on, then yours goes back to the size you picked. Choose a size in Options mid-chase to override it.
+- **Shake them off:** they are fast in a straight line but run wide in corners. Your tyre smoke blinds them and cones slow them down. Nitro outruns them, Ice spins them out, they can't follow you through a portal, and a Shield saves you once.
+
+Moving the car, rescanning the room or turning Police off ends the chase, and the pot goes with it.
+
 ## How it works
 
 | File | What it does |
 |---|---|
-| `app/physics.js` | Tyre grip, weight transfer, steering gyro and wall collisions |
+| `app/physics.js` | Tyre grip, weight transfer, steering gyro, wall collisions, jumps and landings |
+| `app/ramps.js` | The ramps' shapes, where they fit, and the slope under each wheel |
+| `app/rampfx.js` | What the ramps look like |
 | `app/car.js` | The car and cone models, built in code |
 | `app/effects.js` | Tyre marks, smoke and synthesised sound |
 | `app/music.js` | The soundtrack: its instruments, its tune, and how it follows your drift |
 | `app/room.js` | Turns the headset's room scan into walls, and hides the car behind furniture |
+| `app/light.js` | Works out where your lamp is and how it lights the car |
+| `app/roomlight.js` | Draws the shadow, shine and reflections that light makes |
+| `app/keepalive.js` | Keeps the game running through errors and room scans |
 | `app/slice.js` | Finds obstacles in the scan's 3D mesh |
-| `app/rules.js` | Drift scoring, links, power-ups, portals and cone rain |
+| `app/rules.js` | Drift scoring, links, air time, power-ups, portals and cone rain |
+| `app/police.js` | The police car's driving, and the rules of the chase |
+| `app/policefx.js` | The police car, its lights and its siren |
+| `app/helicopter.js` | How the helicopter flies, and how its searchlight finds and loses you |
+| `app/helifx.js` | The helicopter, its searchlight and its rotor sound |
 | `app/powerfx.js` | What each power looks like: flames, frost, shield, coins and falling cones |
 | `app/driftfx.js` | Glowing trails, sparks and fire that grow with each link |
 | `app/portalfx.js` | The portals, and the car split across them |
