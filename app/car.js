@@ -67,7 +67,7 @@ function cabin(z0, z1, w0, y0, zt0, zt1, w1, y1) {
 }
 
 // Join a group's fixed parts into one mesh per material, so the headset has less to draw.
-function weld(group) {
+export function weld(group) {
   const byMaterial = new Map();
   for (const m of group.children.filter(c => c.isMesh)) {
     m.updateMatrix();
@@ -135,8 +135,19 @@ export function createCar() {
     tyre: new THREE.MeshStandardMaterial({ color: '#17181a', roughness: 0.85 }),
     rim: new THREE.MeshStandardMaterial({ color: '#e9ebee', roughness: 0.22, metalness: 0.85 }),
     accent: new THREE.MeshStandardMaterial({ roughness: 0.4 }),
+    gold: new THREE.MeshPhysicalMaterial({ color: '#ffcb3d', roughness: 0.17, metalness: 0.78, clearcoat: 1, clearcoatRoughness: 0.05, emissive: '#c47a00', emissiveIntensity: 0.55 }),
     head: new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#eaf3ff', emissiveIntensity: 2 }),
     tail: new THREE.MeshStandardMaterial({ color: '#500', emissive: '#ff1408', emissiveIntensity: 0.8 }),
+  };
+  // Bands of light sweep along the gold, and it flashes as it turns.
+  const shine = { shineNow: { value: 0 }, shineFlash: { value: 0 } };
+  mat.gold.onBeforeCompile = s => {
+    Object.assign(s.uniforms, shine);
+    s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec3 vShine;\nvoid main() { vShine = position;');
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform float shineNow, shineFlash; varying vec3 vShine;\nvoid main() {')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float sweep = fract((vShine.z + vShine.y * .9 + vShine.x * .3) * 1.5 - shineNow * .8);
+        totalEmissiveRadiance += vec3(1., .80, .38) * (smoothstep(.10, .0, abs(sweep - .5)) * .85 + shineFlash * 3.);`);
   };
   const add = (parent, geometry, material, x = 0, y = 0, z = 0) => {
     const m = new THREE.Mesh(geometry, material);
@@ -202,22 +213,40 @@ export function createCar() {
     weld(spin); wheels.push({ pivot, spin });
   }
   weld(body); weld(antenna);
+  const painted = body.children.filter(m => m.material === mat.paint || m.material === mat.trim).map(m => [m, m.material]);
 
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.62).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, opacity: 0.55 }));
   glow.position.y = 0.003; glow.renderOrder = 2; root.add(glow);
 
-  let paintIndex = -1;
+  let paintIndex = -1, golden = false, rainbow = false;
   const setPaint = i => {
     paintIndex = (i + PAINTS.length) % PAINTS.length;
     const p = PAINTS[paintIndex];
-    paint.draw(p); mat.trim.color.set(p.base); mat.accent.color.set(p.stripe); glow.material.color.set(p.glow);
+    paint.draw(p); mat.trim.color.set(p.base); mat.accent.color.set(p.stripe); if (!golden) glow.material.color.set(p.glow);
   };
   setPaint(0);
 
   let sway = 0, swayV = 0;
   return {
-    root, setPaint, nextPaint: () => setPaint(paintIndex + 1),
+    root, setPaint, nextPaint: () => setPaint(paintIndex + 1), gold: mat.gold,
+    get glowColor() { return PAINTS[paintIndex].glow; },
+    // The underglow swells with the drift (level 0 to 5) and the beat, and cycles colours at full heat.
+    setHeat(level, hue, beat) {
+      glow.scale.setScalar(1 + level * (0.05 + beat * 0.05)); glow.material.opacity = Math.min(1, 0.55 + level * (0.05 + beat * 0.04));
+      const all = level > 4.4 && !golden;
+      if (all) glow.material.color.setHSL(hue, 1, 0.55);
+      else if (rainbow && !golden) glow.material.color.set(PAINTS[paintIndex].glow);
+      rainbow = all;
+    },
+    setGold(on, dt) {
+      shine.shineNow.value += dt; shine.shineFlash.value *= Math.exp(-dt * 6);
+      if (on === golden) return;
+      golden = on; shine.shineFlash.value = 1;
+      for (const [m, normal] of painted) m.material = on ? mat.gold : normal;
+      mat.rim.color.set(on ? '#ffc43a' : '#e9ebee'); glow.material.color.set(on ? '#ffb700' : PAINTS[paintIndex].glow);
+    },
+    get paint() { return paintIndex; },
     sync(car, input, dt) {
       root.position.set(car.x, 0, car.z);
       root.rotation.y = car.yaw;
@@ -235,13 +264,20 @@ export function createCar() {
   };
 }
 
+// One coloured shape, so a cone is a single thing to draw.
+export function coneGeometry() {
+  const part = (g, color, y) => {
+    g = g.toNonIndexed().translate(0, y, 0); const c = new THREE.Color(color), n = g.attributes.position.count;
+    return g.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => c.toArray()[i % 3]), 3));
+  };
+  return mergeGeometries([
+    part(new THREE.BoxGeometry(0.075, 0.006, 0.075), '#ff5a14', 0.003),
+    part(new THREE.CylinderGeometry(0.006, 0.028, 0.095, 20), '#ff5a14', 0.053),
+    part(new THREE.CylinderGeometry(0.0150, 0.0212, 0.025, 20), '#f6f6f2', 0.055),
+  ]);
+}
+let coneParts;
 export function createCone() {
-  const g = new THREE.Group();
-  const orange = new THREE.MeshStandardMaterial({ color: '#ff5a14', roughness: 0.55 });
-  const white = new THREE.MeshStandardMaterial({ color: '#f6f6f2', roughness: 0.5 });
-  const part = (geo, m, y) => { const p = new THREE.Mesh(geo, m); p.position.y = y; p.castShadow = true; g.add(p); };
-  part(new THREE.BoxGeometry(0.075, 0.006, 0.075), orange, 0.003);
-  part(new THREE.CylinderGeometry(0.006, 0.028, 0.095, 20), orange, 0.053);
-  part(new THREE.CylinderGeometry(0.0150, 0.0212, 0.025, 20), white, 0.055);
-  return g;
+  coneParts ??= [coneGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52 })];
+  const m = new THREE.Mesh(...coneParts); m.castShadow = true; return m;
 }

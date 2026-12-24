@@ -1,8 +1,11 @@
 import * as THREE from 'three';
+import { Music } from './music.js';
 
-// Tyre marks: a ring buffer of quads that fade with age.
+// Tyre marks: a ring buffer of quads that fade with age. A custom `fragment` can use a (faded
+// strength), strength, edge (0..1 across the mark), at (floor position) and now.
+const RUBBER = { life: 30, fade: 10, fragment: 'if (a < .01) discard; gl_FragColor = vec4(.03, .03, .035, a);' };
 export class SkidMarks {
-  constructor(count = 1800) {
+  constructor(count = 1800, { life, fade, fragment, width, head = '', uniforms = {}, ...material } = RUBBER) {
     this.count = count; this.next = 0; this.last = [null, null];
     const g = new THREE.BufferGeometry();
     this.position = new THREE.BufferAttribute(new Float32Array(count * 18), 3).setUsage(THREE.DynamicDrawUsage);
@@ -10,12 +13,14 @@ export class SkidMarks {
     g.setAttribute('position', this.position); g.setAttribute('mark', this.mark);
     this.material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-      uniforms: { now: { value: 0 } },
-      vertexShader: `attribute vec2 mark; uniform float now; varying float a;
-        void main() { a = mark.y * clamp((30. - (now - mark.x)) / 10., 0., 1.);
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...material,
+      uniforms: { now: { value: 0 }, ...uniforms },
+      vertexShader: `attribute vec2 mark; uniform float now; varying float a, strength, edge; varying vec2 at;
+        void main() { a = mark.y * clamp((${life.toFixed(2)} - (now - mark.x)) / ${fade.toFixed(2)}, 0., 1.);
+        int corner = gl_VertexID % 6; edge = corner == 0 || corner == 2 || corner == 3 ? 0. : 1.;
+        strength = mark.y; at = position.xz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-      fragmentShader: `varying float a; void main() { if (a < .01) discard; gl_FragColor = vec4(.03, .03, .035, a); }`,
+      fragmentShader: `${head} uniform float now; varying float a, strength, edge; varying vec2 at; void main() { ${fragment} }`,
     });
     this.mesh = new THREE.Mesh(g, this.material);
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
@@ -46,8 +51,13 @@ export class SkidMarks {
   }
 }
 
+const PALE = { fragment: `
+  float r = length(q) * 2., lumps = .8 + .2 * sin(q.x * 13. + seed * 5.) * sin(q.y * 11. - seed * 3.);
+  float alpha = a * smoothstep(1., .1, r) * lumps;
+  if (alpha < .004) discard; gl_FragColor = vec4(vec3(.93, .94, .96), alpha);` };
+
 export class Smoke {
-  constructor(count = 220) {
+  constructor(count = 220, { fragment, head = '', ...material } = PALE) {
     this.count = count; this.next = 0;
     this.p = Array.from({ length: count }, () => ({ age: 1, life: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0, a: 0 }));
     const g = new THREE.InstancedBufferGeometry();
@@ -58,18 +68,14 @@ export class Smoke {
     g.setAttribute('center', this.center); g.setAttribute('look', this.look);
     g.instanceCount = count;
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false,
+      transparent: true, depthWrite: false, ...material,
       vertexShader: `attribute vec3 center; attribute vec3 look; varying vec2 q; varying float a; varying float seed;
         void main() { q = uv - .5; a = look.y; seed = look.z;
         float s = sin(look.z), c = cos(look.z);
         vec4 mv = modelViewMatrix * vec4(center, 1.);
         mv.xy += mat2(c, s, -s, c) * position.xy * look.x;
         gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `varying vec2 q; varying float a; varying float seed;
-        void main() { float r = length(q) * 2.;
-        float lumps = .8 + .2 * sin(q.x * 13. + seed * 5.) * sin(q.y * 11. - seed * 3.);
-        float alpha = a * smoothstep(1., .1, r) * lumps;
-        if (alpha < .004) discard; gl_FragColor = vec4(vec3(.93, .94, .96), alpha); }`,
+      fragmentShader: `${head} varying vec2 q; varying float a; varying float seed; void main() { ${fragment} }`,
     }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 5;
   }
@@ -101,6 +107,8 @@ export class Smoke {
 
 // All sound is synthesised, and placed in space at the car.
 export class Sound {
+  music = new Music();
+
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -109,7 +117,9 @@ export class Sound {
     c.resume();
     this.pan = new PannerNode(c, { panningModel: 'HRTF', refDistance: 0.8, rolloffFactor: 0.9 });
     const master = new GainNode(c, { gain: 0.8 });
-    this.pan.connect(master).connect(new DynamicsCompressorNode(c)).connect(c.destination);
+    const mix = new DynamicsCompressorNode(c);
+    this.pan.connect(master).connect(mix).connect(c.destination);
+    this.music.start(c, mix);
 
     this.motorGain = new GainNode(c, { gain: 0 });
     this.motorTone = new BiquadFilterNode(c, { type: 'lowpass', frequency: 900, Q: 1.5 });
@@ -137,7 +147,7 @@ export class Sound {
     set(this.motorTone.frequency, 500 + revs * 620);
     set(this.motorGain.gain, active ? Math.min(0.17, revs * 0.03 + throttle * 0.05) : 0);
     const scrub = active ? Math.min(1, Math.max(0, car.rearSlip - 0.7) / 2.2) * Math.min(1, car.speed * 1.6) : 0;
-    set(this.squealGain.gain, scrub * 0.55, 0.05); set(this.squealTone.frequency, 1100 + car.speed * 420, 0.08);
+    set(this.squealGain.gain, scrub * (car.onIce ? 0.12 : 0.55), 0.05); set(this.squealTone.frequency, 1100 + car.speed * 420, 0.08);
     set(this.pan.positionX, car.x); set(this.pan.positionY, y); set(this.pan.positionZ, car.z);
     const L = c.listener;
     if (head && L.positionX) {
@@ -157,5 +167,81 @@ export class Sound {
     src.connect(tone).connect(g).connect(this.pan); src.start(0, Math.random(), 0.18);
   }
 
-  silence() { this.ctx?.suspend(); }
+  // The steady roar of nitro, from 0 to 1.
+  roar(power) {
+    const c = this.ctx; if (!c) return;
+    if (!this.roarGain) {
+      if (!power) return;
+      const src = new AudioBufferSourceNode(c, { buffer: this.noise, loop: true, playbackRate: 0.6 });
+      this.roarTone = new BiquadFilterNode(c, { type: 'bandpass', frequency: 500, Q: 0.6 }); this.roarGain = new GainNode(c, { gain: 0 });
+      src.connect(this.roarTone).connect(this.roarGain).connect(this.pan); src.start();
+    }
+    this.roarGain.gain.setTargetAtTime(power * 0.75, c.currentTime, 0.04);
+    this.roarTone.frequency.setTargetAtTime(380 + power * 700, c.currentTime, 0.06);
+  }
+
+  ignite() {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime, src = new AudioBufferSourceNode(c, { buffer: this.noise });
+    const tone = new BiquadFilterNode(c, { type: 'lowpass', frequency: 300, Q: 3 }), g = new GainNode(c, { gain: 0.001 });
+    tone.frequency.exponentialRampToValueAtTime(4200, t + 0.22); tone.frequency.exponentialRampToValueAtTime(300, t + 0.75);
+    g.gain.exponentialRampToValueAtTime(0.9, t + 0.07); g.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+    src.connect(tone).connect(g).connect(this.pan); src.start(0, 0, 0.85);
+  }
+
+  chime(notes = [784, 1047, 1568]) {
+    const c = this.ctx; if (!c) return;
+    notes.forEach((frequency, i) => {
+      const t = c.currentTime + i * 0.07, o = new OscillatorNode(c, { type: 'triangle', frequency }), g = new GainNode(c, { gain: 0 });
+      g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      o.connect(g).connect(this.pan); o.start(t); o.stop(t + 0.3);
+    });
+  }
+
+  // Building blocks for one-off sounds: a sliding note, and a sliding burst of noise.
+  #note(from, to, length, gain, { type = 'sine', at = 0 } = {}) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime + at, o = new OscillatorNode(c, { type, frequency: from }), g = new GainNode(c, { gain: 0 });
+    o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+    o.connect(g).connect(this.pan); o.start(t); o.stop(t + length + 0.02);
+  }
+  #hiss(type, from, to, length, gain, { at = 0, Q = 1 } = {}) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime + at, src = new AudioBufferSourceNode(c, { buffer: this.noise }), tone = new BiquadFilterNode(c, { type, frequency: from, Q }), g = new GainNode(c, { gain: 0 });
+    tone.frequency.setValueAtTime(from, t); tone.frequency.exponentialRampToValueAtTime(to, t + length);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+    src.connect(tone).connect(g).connect(this.pan); src.start(t, Math.random(), length + 0.02);
+  }
+
+  coin() { const f = 1900 + Math.random() * 500; this.#note(f, f, 0.05, 0.06, { type: 'square' }); this.#note(f * 1.34, f * 1.34, 0.18, 0.06, { type: 'square', at: 0.05 }); }
+  jackpot() { for (let i = 0; i < 9; i++) { const f = [1568, 1976, 2349, 3136][i % 4]; this.#note(f, f, 0.16, 0.08, { type: 'square', at: 0.08 + i * 0.055 }); } }
+  powerUp() { this.#note(140, 900, 0.5, 0.25, { type: 'sawtooth' }); this.#note(280, 1800, 0.55, 0.12, { at: 0.04 }); this.#hiss('bandpass', 500, 5000, 0.5, 0.25, { Q: 3 }); }
+  powerDown() { this.#note(700, 130, 0.4, 0.14, { type: 'triangle' }); }
+  zap() { this.#note(1500, 180, 0.16, 0.16, { type: 'sawtooth' }); this.#hiss('highpass', 5000, 1800, 0.12, 0.3); }
+  shatter() {
+    this.#hiss('highpass', 2500, 6500, 0.5, 0.7); this.#note(420, 60, 0.5, 0.4, { type: 'sawtooth' });
+    for (let i = 0; i < 12; i++) { const f = 2000 + Math.random() * 4200; this.#note(f, f * 0.92, 0.12 + Math.random() * 0.25, 0.09, { at: 0.03 + Math.random() * 0.4 }); }
+  }
+  freeze() {
+    this.#hiss('bandpass', 7500, 1400, 0.9, 0.5, { Q: 2 });
+    for (let i = 0; i < 16; i++) this.#hiss('highpass', 4500, 7500, 0.03, 0.5, { at: Math.random() * 0.8 });
+    [2637, 3136, 3951, 4699].forEach((f, i) => this.#note(f, f, 0.5, 0.06, { at: i * 0.09 }));
+  }
+  thunder() { this.#hiss('lowpass', 900, 60, 1.3, 1); this.#hiss('lowpass', 500, 50, 1.1, 0.6, { at: 0.25 }); }
+  // Each smash in a row plays one step higher.
+  pop(streak = 1, gain = 1) {
+    const f = 392 * 2 ** ([0, 2, 4, 7, 9][streak % 5] / 12 + Math.min(2, Math.floor(streak / 5)));
+    this.#hiss('bandpass', 1900, 500, 0.1, 0.7 * gain, { Q: 0.8 }); this.#note(f, f * 1.02, 0.22, 0.22 * gain, { type: 'triangle' }); this.#note(f * 2, f * 2, 0.16, 0.08 * gain, { at: 0.03 });
+  }
+
+  portalOpen() { this.#hiss('bandpass', 200, 3200, 0.7, 0.6, { Q: 4 }); this.#note(90, 520, 0.7, 0.3, { type: 'sawtooth' }); this.#note(1175, 2349, 0.5, 0.07, { at: 0.2 }); }
+  warp() {
+    this.#hiss('bandpass', 5000, 300, 0.35, 0.9, { Q: 3 }); this.#note(1600, 90, 0.3, 0.3, { type: 'sawtooth' });
+    this.#hiss('bandpass', 400, 6000, 0.3, 0.7, { Q: 3, at: 0.16 }); this.#note(120, 1400, 0.24, 0.2, { type: 'square', at: 0.16 });
+  }
+  // A rising run for each link, in the same key as the music.
+  levelUp(level) { [0, 3, 7, 10, 12, 15, 19].slice(0, level + 2).forEach((n, i) => { const f = 392 * 2 ** (n / 12); this.#note(f, f * 1.01, 0.16, 0.13, { type: 'square', at: i * 0.045 }); }); }
+
+  silence() { this.music.stop(); this.ctx?.suspend(); }
 }

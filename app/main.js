@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { DriftCar } from './physics.js';
-import { createCar, createCone } from './car.js';
+import { PAINTS, createCar, createCone } from './car.js';
 import { SkidMarks, Smoke, Sound } from './effects.js';
 import { Room } from './room.js';
+import { ConeRain, DriftScore, Portals, PowerUps, POWERS, RAIN, safeSpot } from './rules.js';
+import { PowerFX } from './powerfx.js';
+import { DriftFX, HEAT } from './driftfx.js';
+import { PortalFX } from './portalfx.js';
+import { MENU_H, MENU_W, drawMenu, itemAt, menuItems } from './menu.js';
 
 const $ = id => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
@@ -40,6 +45,10 @@ const car = new DriftCar(), model = createCar();
 const skids = new SkidMarks(), smoke = new Smoke(), sound = new Sound(), room = new Room();
 world.add(model.root, skids.mesh, smoke.mesh, room.outline);
 scene.add(room.occluders);
+const drift = new DriftScore(), powers = new PowerUps(), rain = new ConeRain(), portals = new Portals(), fx = new PowerFX(sound, model);
+model.root.add(fx.flames);
+const heatFX = new DriftFX(fx, model), portalFX = new PortalFX(fx, model);
+world.add(fx.group, heatFX.group, portalFX.group);
 
 const cones = [];
 const ring = new THREE.Group(); world.add(ring);
@@ -52,6 +61,19 @@ const ring = new THREE.Group(); world.add(ring);
 const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
   new THREE.LineBasicMaterial({ color: '#35e0ff', transparent: true, opacity: 0.6 }));
 ray.frustumCulled = false; scene.add(ray);
+
+// ---------- Height ----------
+// The headset's floor can sit a little above or below the real one, so the player can correct it.
+const MAX_LIFT = 0.5, LIFT_STEP = 0.005, LIFT_SPEED = 0.04;
+const lift = { y: 0 };
+try { lift.y = clamp(+localStorage.getItem('rc-drift-height') || 0, -MAX_LIFT, MAX_LIFT); } catch { /* private mode */ }
+const groundY = () => room.floorY + (renderer.xr.isPresenting ? lift.y : 0);
+const grid = new THREE.GridHelper(1.2, 12, '#35e0ff', '#35e0ff');
+grid.material.transparent = true; grid.material.opacity = 0.55; grid.material.depthWrite = false;
+grid.visible = false; world.add(grid);
+
+const changeLift = by => { lift.y = clamp(lift.y + by, -MAX_LIFT, MAX_LIFT); };
+const saveLift = () => { try { localStorage.setItem('rc-drift-height', lift.y.toFixed(4)); } catch { /* private mode */ } };
 
 // ---------- Text in the room ----------
 function textPanel(w, h, metres, draw) {
@@ -67,45 +89,119 @@ function textPanel(w, h, metres, draw) {
   } };
 }
 const FONT = '"Avenir Next", Roboto, "Helvetica Neue", Arial, sans-serif';
-const help = textPanel(1100, 760, 0.85, (g, w, h, title, note) => {
+const help = textPanel(1100, 520, 0.85, (g, w, h, title, note) => {
   g.fillStyle = 'rgba(14,16,20,.88)'; g.beginPath(); g.roundRect(0, 0, w, h, 44); g.fill();
   g.fillStyle = '#fff'; g.font = `700 58px ${FONT}`; g.fillText(title, 60, 100);
   g.fillStyle = '#ffcf5c'; g.font = `500 34px ${FONT}`; g.fillText(note, 60, 156);
   const rows = [['Right trigger', 'Throttle'], ['Left trigger', 'Brake, then reverse'], ['Either stick', 'Steer'],
-    ['Right grip', 'Handbrake'], ['A', 'Drop a cone where you point'], ['B', 'Move the car'], ['X', 'Change paint'],
-    ['Y', 'Change size'], ['Press left stick', 'Show or hide this']];
+    ['Right grip', 'Handbrake'], ['A, B, X or Y', 'Options']];
   rows.forEach(([key, does], i) => {
     const y = 232 + i * 58;
     g.fillStyle = '#35e0ff'; g.font = `700 36px ${FONT}`; g.fillText(key, 60, y);
     g.fillStyle = '#eef1f5'; g.font = `500 36px ${FONT}`; g.fillText(does, 430, y);
   });
 });
-const scoreTag = textPanel(640, 200, 0.42, (g, w, h, main, sub) => {
+const menu = textPanel(MENU_W, MENU_H, 0.8, (g, w, h, state, hover, note) => drawMenu(g, w, h, FONT, state, hover, note));
+const cursor = new THREE.Mesh(new THREE.SphereGeometry(0.006, 16, 12), new THREE.MeshBasicMaterial({ color: '#fff', depthTest: false, transparent: true }));
+cursor.renderOrder = 21; cursor.visible = false; scene.add(cursor);
+const scoreTag = textPanel(640, 200, 0.42, (g, w, h, main, sub, color = '#ffcf5c', fill = '#fff') => {
   g.textAlign = 'center'; g.lineJoin = 'round';
   g.font = `italic 800 110px ${FONT}`; g.lineWidth = 16; g.strokeStyle = 'rgba(10,12,16,.85)';
-  g.strokeText(main, w / 2, 105); g.fillStyle = '#fff'; g.fillText(main, w / 2, 105);
-  g.font = `700 46px ${FONT}`; g.lineWidth = 12; g.strokeText(sub, w / 2, 172); g.fillStyle = '#ffcf5c'; g.fillText(sub, w / 2, 172);
+  g.fillStyle = fill;
+  const fit = Math.min(1, (w - 20) / g.measureText(main).width); // long names shrink to fit
+  g.save(); g.translate(w / 2, 105); g.scale(fit, fit); g.strokeText(main, 0, 0); g.fillText(main, 0, 0); g.restore();
+  g.font = `700 46px ${FONT}`; g.lineWidth = 12; g.strokeText(sub, w / 2, 172); g.fillStyle = color; g.fillText(sub, w / 2, 172);
+});
+const totalTag = textPanel(520, 110, 0.27, (g, w, h, text) => {
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `800 62px ${FONT}`;
+  const wide = Math.min(w, g.measureText(text).width + 64);
+  g.fillStyle = 'rgba(14,16,20,.78)'; g.beginPath(); g.roundRect((w - wide) / 2, 10, wide, h - 20, 45); g.fill();
+  g.fillStyle = '#fff'; g.fillText(text, w / 2, h / 2 + 3);
 });
 
-// ---------- Drift score ----------
-const readBest = () => { try { return +localStorage.getItem('rc-drift-best') || 0; } catch { return 0; } };
-const score = { run: 0, best: readBest(), idle: 0, hold: 0 };
+// ---------- Score ----------
+const load = (key, other) => { try { return localStorage.getItem(key) ?? other; } catch { return other; } };
+const save = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+const score = { total: +load('rc-drift-total', 0) || 0, best: +load('rc-drift-best', 0) || 0, shown: 0, hold: 0, lock: 0, redraw: 0, level: 0 };
+score.shown = score.total;
+let powersOn = load('rc-drift-powerups', '1') === '1';
+sound.music.on = load('rc-drift-music', '1') === '1';
+
+// Boundaries: whether walls and furniture stop the car. The computer preview always has them.
+let bounds = load('rc-drift-boundaries', '1') === '1', safe = null;
+const solid = () => bounds || !renderer.xr.isPresenting;
+function setBounds(on) {
+  bounds = on; save('rc-drift-boundaries', on ? 1 : 0); ar.tipLeft = 0;
+  // Don't trap a car that is inside the sofa or past a wall.
+  if (on && safe && ar.placed && !portals.transit && safeSpot(safe, car, room.walls) === safe) {
+    car.place(safe.x, safe.z, safe.yaw); liftTrails(); tell("The car was past a boundary, so it's back inside.");
+  }
+  safe = null;
+}
+
+// Big text over the car. A locked message isn't replaced by the running drift points.
+function announce(main, sub, { color, fill, hold = 1.6, lock = 0 } = {}) { scoreTag.show(main, sub, color, fill); score.hold = hold; score.lock = lock; }
+
+const addPoints = n => { score.total += n; save('rc-drift-total', score.total); };
+const buzzBoth = (power, ms) => { if (ar.pads) for (const p of Object.values(ar.pads)) buzz(p, power, ms); };
+
 function updateScore(dt) {
-  const angle = Math.abs(car.slip) * 180 / Math.PI;
-  if (car.impact > 0.5 && score.run > 0) { endRun('CRASH'); return; }
-  if (angle > 14 && car.speed > 0.6) {
-    score.idle = 0; score.run += angle * car.speed * dt * 4;
-    if (score.run > 60) { scoreTag.show(String(Math.round(score.run / 10) * 10), `${Math.round(angle / 5) * 5}° DRIFT`); score.hold = 1; }
-  } else if (score.run > 0 && (score.idle += dt) > 0.8) endRun('NICE');
-  score.hold -= dt;
+  score.hold -= dt; score.lock -= dt; score.redraw -= dt;
+  const double = powers.has('double'), color = HEAT[drift.links] ?? undefined, fill = double ? '#ffd23e' : '#fff';
+  const e = drift.update(dt, car, { double, shield: powers.has('shield') }), n = e?.points?.toLocaleString('en-US');
+  if (e?.type === 'drift' && score.lock <= 0 && score.redraw <= 0) {
+    announce(n, `${e.angle}°${e.links > 1 ? `  LINKED ×${e.links}` : '  DRIFT'}${double ? '  PAYS ×2' : ''}`, { color, fill, hold: 1 }); score.redraw = 0.07;
+  } else if (e?.type === 'bank') {
+    addPoints(e.points); if (double) fx.payout(car, e.points);
+    sound.music.bank(e.links); if (e.links > 1) fx.burst(car.x, car.z, HEAT[e.links], 0.5 + e.links * 0.2, e.links * 9);
+    const record = e.points > score.best;
+    if (record) { score.best = e.points; save('rc-drift-best', score.best); if (e.points >= 500) sound.chime([1047, 1319, 1568, 2093]); }
+    announce(`+${n}`, record ? 'BEST DRIFT YET' : e.links > 1 ? `LINKED ×${e.links}` : 'BANKED', { color, fill, hold: 1.8 });
+  } else if (e?.type === 'crash') {
+    announce('CRASH', `LOST ${n}`, { color: '#ff7a6b', hold: 1.8, lock: 0.8 }); sound.music.crash();
+    for (let i = 0; i < 14; i++) smoke.emit(car.x, car.z, Math.random() * 6 - 3, Math.random() * 6 - 3, 1, 1.2 * car.scale); // the fire goes out
+  }
+  else if (e?.type === 'saved') { powers.use('shield'); fx.saved(car); announce('SAVED!', `SHIELD KEPT YOUR ${n}`, { color: '#d3b0ff', hold: 1.8, lock: 1 }); buzzBoth(1, 220); }
+  if (drift.level > score.level && drift.level > 1) { heatFX.levelUp(car, drift.level); sound.levelUp(drift.level); buzzBoth(0.3 + drift.level * 0.13, 70); }
+  score.level = drift.level;
+  // The total rolls up to its new value.
+  if (score.shown !== score.total) {
+    const step = Math.max(10, Math.ceil(Math.abs(score.total - score.shown) * dt * 5 / 10) * 10);
+    score.shown = score.shown < score.total ? Math.min(score.total, score.shown + step) : score.total;
+  }
+  totalTag.show(score.shown.toLocaleString('en-US'));
 }
-function endRun(word) {
-  const points = Math.round(score.run / 10) * 10; score.run = score.idle = 0;
-  if (points < 100) return;
-  const record = word !== 'CRASH' && points > score.best;
-  if (record) { score.best = points; try { localStorage.setItem('rc-drift-best', points); } catch { /* private mode */ } }
-  scoreTag.show(String(points), record ? 'NEW BEST' : `${word} · BEST ${score.best}`); score.hold = 2;
+function resetScore() { score.total = score.shown = 0; save('rc-drift-total', 0); drift.reset(); score.hold = 0; }
+
+function updatePowers(dt) {
+  if (!powersOn) return;
+  for (const e of powers.update(dt, car, room)) {
+    if (e.type === 'end') { fx.end(e.power, car); continue; }
+    const { name, does, color } = POWERS[e.power];
+    fx.pickup(e, room.walls); announce(name, does, { color, hold: 1.4, lock: 1.1 }); buzzBoth(0.8, 160);
+  }
+  for (const e of rain.update(dt, car, powers.has('rain'), room, powers.home ?? undefined)) {
+    fx.cone(e, car, powers.has('double'));
+    if (e.type === 'smash') { addPoints(RAIN.points * (powers.has('double') ? 2 : 1)); buzzBoth(0.5, 50); }
+  }
 }
+function updatePortals(dt, playing) {
+  // A car that is halfway through always finishes, even if the menu opens.
+  if (!playing && !portals.transit) return;
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(head.quaternion);
+  for (const e of portals.update(dt, car, powersOn && powers.has('portals'), room, { x: head.position.x, z: head.position.z, dx: f.x, dz: f.z })) {
+    if (e.type === 'open') { portalFX.opened(portals.gates); sound.portalOpen(); }
+    if (e.type === 'close') sound.powerDown();
+    if (e.type === 'out') { portalFX.out(e); buzzBoth(0.7, 90); }
+    if (e.type !== 'in') continue;
+    portalFX.through(e); sound.warp(); buzzBoth(1, 130); liftTrails();
+    const linked = drift.link();
+    announce('WARP!', linked ? `LINKED ×${drift.links}` : 'DRIFT IN TO LINK IT', { color: linked ? HEAT[drift.links] : '#ff9be4', hold: 1.4, lock: 0.7 });
+  }
+}
+function liftTrails() { skids.last = [null, null]; fx.lift(); heatFX.lift(); }
+// After the car is lifted or moved: nothing carries over except the banked total.
+function freshStart() { liftTrails(); drift.reset(); powers.clear(); rain.clear(); portals.clear(); score.hold = 0; }
 
 // ---------- Cones ----------
 function dropCone(x, z) {
@@ -130,7 +226,7 @@ function updateCones(dt) {
     if (!o.falling) { o.mesh.position.set(o.x, 0, o.z); continue; }
     o.x += o.vx * dt; o.z += o.vz * dt; o.vy -= 9.81 * dt; o.y += o.vy * dt;
     if (o.y <= 0) { o.y = 0; o.vy = Math.abs(o.vy) > 0.4 ? -o.vy * 0.35 : 0; const f = Math.exp(-3.5 * dt); o.vx *= f; o.vz *= f; o.spin *= f; }
-    for (const w of room.walls) {
+    if (solid()) for (const w of room.walls) {
       const ex = w.bx - w.ax, ez = w.bz - w.az, t = clamp(((o.x - w.ax) * ex + (o.z - w.az) * ez) / (ex * ex + ez * ez), 0, 1);
       const nx = o.x - w.ax - ex * t, nz = o.z - w.az - ez * t, d = Math.hypot(nx, nz);
       if (d < 0.05 && d > 1e-6) {
@@ -175,9 +271,10 @@ function readPads(session) {
   const pads = {}, pressed = new Set(), now = {};
   for (const s of session.inputSources) if (s.gamepad?.axes.length >= 4 && s.handedness !== 'none') pads[s.handedness] = s;
   const button = (side, i) => pads[side]?.gamepad.buttons[i];
-  for (const [name, side, i] of [['trigger', 'right', 0], ['a', 'right', 4], ['b', 'right', 5], ['x', 'left', 4], ['y', 'left', 5], ['stick', 'left', 3]])
+  for (const [name, side, i] of [['trigger', 'right', 0], ['a', 'right', 4], ['b', 'right', 5], ['x', 'left', 4], ['y', 'left', 5]])
     if (button(side, i)?.pressed) { pressed.add(name); if (!held.has(name)) now[name] = true; }
   held = pressed;
+  now.options = now.a || now.b || now.x || now.y;
   const axis = side => { const v = pads[side]?.gamepad.axes[2] ?? 0, a = Math.max(0, Math.abs(v) - 0.12) / 0.88; return Math.sign(v) * a ** 1.4; };
   const l = axis('left'), r = axis('right');
   return {
@@ -190,70 +287,147 @@ function readPads(session) {
 }
 const buzz = (source, power, ms) => source?.gamepad.hapticActuators?.[0]?.pulse(clamp(power, 0, 1), ms);
 
-// ---------- Placing in AR ----------
-const ar = { mode: 'placing', aim: null, helpOn: true, seconds: 0, waitRelease: false };
-const head = new THREE.Object3D(), hand = new THREE.Object3D();
+// ---------- Playing in AR ----------
+// mode: placing (the car follows your pointer), driving, or cones (each trigger pull drops one).
+const ar = { mode: 'placing', placed: false, aim: null, menu: false, seconds: 0, waitRelease: false, scanAsked: false, tip: '', tipLeft: 0 };
+const head = new THREE.Object3D(), hand = new THREE.Object3D(), forward = new THREE.Vector3();
 const setPose = (o, pose) => { o.position.copy(pose.transform.position); o.quaternion.copy(pose.transform.orientation); };
 
-function aimAtFloor(frame, space, source) {
-  const pose = source && frame.getPose(source.targetRaySpace, space);
-  if (!pose) return null;
-  setPose(hand, pose);
-  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(hand.quaternion);
-  if (dir.y > -0.05) return null;
-  const t = (room.floorY - hand.position.y) / dir.y;
-  return t > 0 && t < 8 ? hand.position.clone().addScaledVector(dir, t) : null;
+function putInFront(mesh, distance) {
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(head.quaternion).setY(0).normalize();
+  mesh.position.copy(head.position).addScaledVector(f, distance); mesh.position.y -= 0.12;
+  mesh.lookAt(head.position); mesh.updateMatrixWorld();
 }
 
-function startPlacing() { ar.mode = 'placing'; ar.aim = null; skids.last = [null, null]; score.run = 0; }
+function aimAtFloor() {
+  if (forward.y > -0.05) return null;
+  const t = (groundY() - hand.position.y) / forward.y;
+  return t > 0 && t < 8 ? hand.position.clone().addScaledVector(forward, t) : null;
+}
 
-function putHelpInFront() {
-  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(head.quaternion).setY(0).normalize();
-  help.mesh.position.copy(head.position).addScaledVector(f, 1.35); help.mesh.position.y -= 0.12;
-  help.mesh.lookAt(head.position);
+function startPlacing() {
+  Object.assign(ar, { mode: 'placing', placed: false, aim: null, menu: false, helpPlaced: false });
+  freshStart();
+}
+
+// The headset can start its own room setup from here, but only once per session.
+function scanRoom(session) {
+  if (typeof session.initiateRoomCapture !== 'function') return tell('Scan from the Quest settings: Space Setup.');
+  if (ar.scanAsked) return tell('One scan per visit. Leave AR and start again to rescan.');
+  ar.scanAsked = true;
+  // Back to placing afterwards, so the new outlines show and the car isn't left inside something.
+  const done = () => { ar.seconds = 0; room.reset(); startPlacing(); };
+  const failed = () => tell("The scan didn't start. Try Space Setup in Quest settings.");
+  try { Promise.resolve(session.initiateRoomCapture()).then(done, failed); } catch { failed(); }
+}
+function tell(text) { ar.tip = text; ar.tipLeft = 8; }
+function roomNote(session) {
+  if (ar.tipLeft > 0) return ar.tip;
+  if (!bounds) return 'Boundaries are off. The car can go anywhere.';
+  if (room.found) return 'Room found. Blue lines show what the car will hit.';
+  if (ar.seconds < 3) return 'Looking for your room…';
+  if (session.enabledFeatures && !session.enabledFeatures.includes('plane-detection')) return "Room access is off. Allow it in this page's permissions.";
+  if (!ar.scanAsked && typeof session.initiateRoomCapture === 'function') return ar.menu ? 'No room scan yet. Choose Scan room.' : 'No room scan yet. Press A, then choose Scan room.';
+  return 'No walls found. Run Space Setup, then reload this page.';
+}
+
+// ---------- Options menu ----------
+const menuState = () => ({ paints: PAINTS, paint: model.paint, size: SIZES.indexOf(car.scale), height: lift.y, scanned: room.found, bounds, powersOn, musicOn: sound.music.on, sure: ar.sure, total: score.total, best: score.best });
+function openMenu() { Object.assign(ar, { menu: true, sure: false, hover: null, pressing: null, showGrid: false }); putInFront(menu.mesh, 1.05); }
+function closeMenu() { ar.menu = false; ar.waitRelease = true; saveLift(); }
+
+function choose(id, session) {
+  const sure = ar.sure; ar.sure = false;
+  if (id.startsWith('paint')) model.setPaint(+id.slice(5));
+  else if (id.startsWith('size')) car.scale = SIZES[+id.slice(4)];
+  else if (id === 'raise') changeLift(LIFT_STEP);
+  else if (id === 'lower') changeLift(-LIFT_STEP);
+  else if (id === 'clear') { for (const o of cones.splice(0)) world.remove(o.mesh); }
+  else if (id === 'scan') scanRoom(session);
+  else if (id === 'powers') { powersOn = !powersOn; save('rc-drift-powerups', powersOn ? 1 : 0); powers.clear(); rain.clear(); }
+  else if (id === 'bounds') setBounds(!bounds);
+  else if (id === 'music') { sound.music.on = !sound.music.on; save('rc-drift-music', sound.music.on ? 1 : 0); }
+  else if (id === 'reset') { if (sure) resetScore(); else ar.sure = true; } // ask once more: it can't be undone
+  else {
+    closeMenu();
+    if (id === 'move') startPlacing();
+    if (id === 'cones') { ar.mode = 'cones'; ar.helpPlaced = false; }
+  }
+}
+
+function useMenu(session, pointing, pads, now, dt) {
+  // Where the pointer meets the panel, in the panel's own pixels.
+  const inverse = menu.mesh.matrixWorld.clone().invert(), { width, height } = menu.mesh.geometry.parameters;
+  const o = hand.position.clone().applyMatrix4(inverse), d = forward.clone().transformDirection(inverse);
+  const t = pointing && d.z < 0 && o.z > 0 ? -o.z / d.z : 0;
+  const x = ((o.x + d.x * t) / width + 0.5) * MENU_W, y = (0.5 - (o.y + d.y * t) / height) * MENU_H;
+  const inside = t > 0 && x >= 0 && x <= MENU_W && y >= 0 && y <= MENU_H;
+  const hover = inside ? itemAt(menuItems(menuState()), x, y)?.id ?? null : null;
+  if (hover && hover !== ar.hover) { buzz(pads.right, 0.12, 12); ar.showGrid = hover === 'raise' || hover === 'lower'; }
+  ar.hover = hover;
+  ar.pointAt = inside ? t : 0;
+
+  if (now.trigger && hover) { ar.pressing = hover; ar.pressed = 0; buzz(pads.right, 0.4, 30); choose(hover, session); }
+  // Keep holding Raise or Lower to keep moving.
+  else if (ar.pressing && (!held.has('trigger') || hover !== ar.pressing)) { ar.pressing = null; saveLift(); }
+  else if (ar.pressing && (ar.pressed += dt) > 0.4 && ar.showGrid) changeLift((hover === 'raise' ? 1 : -1) * LIFT_SPEED * dt);
 }
 
 function updateAR(frame, dt) {
   const session = renderer.xr.getSession(), space = renderer.xr.getReferenceSpace();
   const view = frame.getViewerPose(space); if (view) setPose(head, view);
-  room.scan(frame, space, dt); world.position.y = room.floorY;
+  room.scan(frame, space, dt);
   const { pads, now, found, drive } = readPads(session);
-  ar.seconds += dt;
-  if (view && !ar.helpPlaced) { putHelpInFront(); ar.helpPlaced = true; }
+  ar.seconds += dt; ar.tipLeft -= dt; ar.pads = pads;
+  if (view && !ar.helpPlaced) { putInFront(help.mesh, 1.35); ar.helpPlaced = true; }
+  const pose = pads.right && frame.getPose(pads.right.targetRaySpace, space);
+  if (pose) { setPose(hand, pose); forward.set(0, 0, -1).applyQuaternion(hand.quaternion); }
 
-  const aim = aimAtFloor(frame, space, pads.right);
-  if (now.x) model.nextPaint();
-  if (now.y) car.scale = SIZES[(SIZES.indexOf(car.scale) + 1) % SIZES.length];
-  if (now.stick) { ar.helpOn = !ar.helpOn; if (ar.helpOn) putHelpInFront(); }
-  if (now.a && aim) { dropCone(aim.x, aim.z); buzz(pads.right, 0.3, 30); }
-  if (now.b) startPlacing();
-
-  const placing = ar.mode === 'placing';
-  if (placing && aim) {
-    ar.aim = aim;
-    const yaw = Math.atan2(aim.x - head.position.x, aim.z - head.position.z);
-    car.place(aim.x, aim.z, yaw);
-    if (now.trigger) { ar.mode = 'driving'; ar.waitRelease = true; ar.helpOn = false; buzz(pads.right, 0.6, 60); }
+  if (now.options) {
+    if (ar.menu) closeMenu();
+    else if (ar.mode === 'cones') { ar.mode = ar.placed ? 'driving' : 'placing'; ar.waitRelease = true; }
+    else openMenu();
   }
-  // The squeeze that placed the car should not also launch it.
+  const inMenu = ar.menu;
+  if (inMenu) useMenu(session, !!pose, pads, now, dt);
+  world.position.y = groundY();
+
+  // A trigger pull that worked the menu must not also place the car or drop a cone.
+  const aim = pose && !inMenu && ar.mode !== 'driving' ? aimAtFloor() : null;
+  if (aim && ar.mode === 'placing') {
+    ar.aim = aim;
+    car.place(aim.x, aim.z, Math.atan2(aim.x - head.position.x, aim.z - head.position.z));
+    if (now.trigger) { Object.assign(ar, { mode: 'driving', placed: true, waitRelease: true }); safe = null; buzz(pads.right, 0.6, 60); }
+  } else if (aim && now.trigger) { dropCone(aim.x, aim.z); buzz(pads.right, 0.3, 30); }
+
+  // The pull that placed the car or closed the menu should not also launch it.
   if (ar.waitRelease && drive.throttle < 0.1) ar.waitRelease = false;
-  input = placing || !view ? { ...NONE } : { ...drive, throttle: ar.waitRelease ? 0 : drive.throttle };
+  const driving = ar.mode === 'driving' && !ar.menu;
+  input = driving && view ? { ...drive, throttle: ar.waitRelease ? 0 : drive.throttle } : { ...NONE };
 
-  const live = ar.mode === 'driving';
-  model.root.visible = live || !!ar.aim;
-  ring.visible = !live && !!ar.aim; room.outline.visible = !live;
+  model.root.visible = ar.placed || !!ar.aim;
+  ring.visible = !ar.placed && !!ar.aim; room.outline.visible = !driving && bounds;
+  room.occluders.visible = bounds; // with boundaries off, nothing hides the car either
+  grid.visible = ar.menu && ar.showGrid && model.root.visible; grid.position.set(car.x, 0.002, car.z);
   ring.position.set(car.x, 0.004, car.z); ring.rotation.y = car.yaw; ring.scale.setScalar(car.scale);
-  ray.visible = !live && !!aim;
-  if (ray.visible) { ray.position.copy(hand.position); ray.quaternion.copy(hand.quaternion); ray.scale.z = hand.position.distanceTo(aim); }
 
-  help.mesh.visible = ar.helpOn || !found;
-  help.show(live ? 'Controls' : 'Point at the floor, pull right trigger',
-    !found ? 'Pick up your Touch controllers to drive.'
-      : room.found ? 'Room found. The car will hit your walls and furniture.'
-      : ar.seconds < 3 ? 'Looking for your room…' : 'No room scan. Run Space setup in Quest settings to get walls.');
+  const reach = !pose ? 0 : ar.menu ? ar.pointAt || 1 : aim ? hand.position.distanceTo(aim) : 0;
+  ray.visible = reach > 0;
+  if (ray.visible) { ray.position.copy(hand.position); ray.quaternion.copy(hand.quaternion); ray.scale.z = reach; }
+  cursor.visible = ar.menu && !!pose && ar.pointAt > 0;
+  if (cursor.visible) cursor.position.copy(hand.position).addScaledVector(forward, ar.pointAt);
+
+  menu.mesh.visible = ar.menu && found;
+  if (menu.mesh.visible) menu.show(menuState(), ar.hover, roomNote(session));
+  help.mesh.visible = !found || (!ar.menu && ar.mode !== 'driving');
+  if (!found) help.show('Controllers needed', 'Pick up your Touch controllers to drive.');
+  else if (ar.mode === 'cones') help.show('Point at the floor, pull right trigger', "Each pull drops a cone. Press A when you're done.");
+  else help.show('Point at the floor, pull right trigger', roomNote(session));
+
   if (car.impact > 0.4) { buzz(pads.left, car.impact * 0.4, 90); buzz(pads.right, car.impact * 0.4, 90); }
-  else if (Math.abs(car.slip) > 0.3 && car.speed > 0.6) buzz(pads.right, 0.08, 20);
-  return live;
+  else if (driving && powers.has('nitro') && input.throttle > 0.1) { buzz(pads.left, 0.25, 20); buzz(pads.right, 0.45, 20); }
+  else if (driving && Math.abs(car.slip) > 0.3 && car.speed > 0.6) buzz(pads.right, 0.08, 20);
+  return ar.placed;
 }
 
 // ---------- Preview on a computer ----------
@@ -280,12 +454,13 @@ const previewWalls = [...rect(0, 0, W * 2, D * 2), ...rect(SOFA.x, SOFA.z, SOFA.
   for (const side of [-1, 1]) put(0.2, 0.58, SOFA.d + 0.02, '#385058', SOFA.x + side * (SOFA.w / 2 - 0.095), 0.29, SOFA.z);
 }
 const look = new THREE.Vector3(0, 0.05, 0);
-function placePreview() { car.scale = 1; car.place(-1.5, 1.2, Math.PI / 2); skids.last = [null, null]; score.run = 0; }
+function placePreview() { car.scale = 1; car.place(-1.5, 1.2, Math.PI / 2); freshStart(); }
 function enterPreview() {
-  preview.visible = true; ring.visible = ray.visible = room.outline.visible = help.mesh.visible = false; model.root.visible = true;
+  preview.visible = true; ar.menu = false; totalTag.mesh.visible = menu.mesh.visible = cursor.visible = grid.visible = ring.visible = ray.visible = room.outline.visible = help.mesh.visible = false; model.root.visible = true;
   scene.background = new THREE.Color('#dfe3e6'); room.floorY = 0; world.position.y = 0;
   for (const o of cones.splice(0)) world.remove(o.mesh);
-  room.occluders.clear(); room.setWalls(previewWalls); skids.clear(); placePreview();
+  room.occluders.clear(); room.setWalls(previewWalls); room.sides = [0, 1, 3].map(i => previewWalls[i]); room.roofs = []; // no portal on the side you look in from
+  skids.clear(); fx.clear(); heatFX.clear(); portalFX.clear(); placePreview();
   for (const [x, z] of [[-0.2, 0.5], [1.3, 0.5]]) dropCone(x, z);
 }
 function updatePreview(dt) {
@@ -298,31 +473,46 @@ function updatePreview(dt) {
 // ---------- Main loop ----------
 const clock = new THREE.Clock();
 function tick(_, frame) {
+  if (renderer.xr.isPresenting && !frame) return; // a leftover page frame, which must not use up the time
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
   let live = true;
-  if (renderer.xr.isPresenting) { if (!frame) return; live = updateAR(frame, dt); } else updatePreview(dt);
+  if (renderer.xr.isPresenting) live = updateAR(frame, dt); else updatePreview(dt);
 
+  const playing = live && !(renderer.xr.isPresenting && (ar.menu || ar.mode !== 'driving'));
+  input.nitro = playing && powers.has('nitro'); input.ice = car.onIce = playing && powers.has('ice');
+  let heat = 0;
   if (live) {
-    car.update(dt, input, room.walls);
+    car.update(dt, input, portals.transit || !solid() ? [] : room.walls);
+    updatePortals(dt, playing);
+    if (!solid() && ar.placed && !portals.transit) safe = safeSpot(safe, car, room.walls);
     const s = Math.sin(car.yaw), c = Math.cos(car.yaw), k = car.scale;
-    const heat = clamp((car.rearSlip - 0.9) / 2, 0, 1);
+    heat = portals.transit ? 0 : clamp((car.rearSlip - 0.9) / 2, 0, 1); // nothing is left behind inside a wall
+    const rubber = car.onIce ? 0 : heat; // no smoke or black marks on ice
     for (const i of [0, 1]) {
       const side = (i ? -0.083 : 0.083) * k, back = -0.125 * k;
       const x = car.x + c * side + s * back, z = car.z - s * side + c * back;
       const across = Math.abs(car.slip) > 0.9 ? [s, c] : [c, -s];
-      skids.add(i, x, z, across[0] * 0.012 * k, across[1] * 0.012 * k, heat * 0.55, t);
-      if (Math.random() < heat * dt * 55) smoke.emit(x, z, car.vx * k, car.vz * k, heat, k);
+      skids.add(i, x, z, across[0] * 0.012 * k, across[1] * 0.012 * k, rubber * (drift.level ? 0.12 : 0.55), t); // the neon trail takes over during a drift
+      if (Math.random() < rubber * dt * 55) smoke.emit(x, z, car.vx * k, car.vz * k, heat, k);
     }
-    if (car.impact > 0.25) sound.thud(car.impact);
+    if (car.impact > 0.25) { sound.thud(car.impact); if (powers.has('shield')) fx.hit(car); }
     updateScore(dt);
+    if (playing) updatePowers(dt);
   }
+  const warm = fx.warm > 0, level = playing ? drift.level : 0, music = sound.music;
+  music.update(dt, level);
+  fx.update(dt, t, car, powers, { throttle: input.throttle, playing: playing && !portals.transit, heat, head, rain });
+  heatFX.update(dt, t, car, level, !portals.transit && car.speed > 0.35, music.pulse, warm);
   updateCones(dt); smoke.update(dt); model.sync(car, input, dt);
+  portalFX.update(dt, t, portals, car, renderer.xr.isPresenting, warm);
   sun.position.set(car.x + 0.5, 1.7, car.z + 0.45); sun.target.position.set(car.x, 0, car.z);
   shade.position.x = car.x - 0.1; shade.position.z = car.z - 0.1;
-  sound.update(car, input.throttle, room.floorY, live, head);
+  sound.update(car, input.throttle, groundY(), live, head);
 
-  scoreTag.mesh.visible = live && score.hold > 0;
-  scoreTag.mesh.position.set(car.x, room.floorY + 0.36 * Math.max(car.scale, 0.6), car.z); scoreTag.mesh.lookAt(head.position);
+  const above = groundY() + 0.31 * Math.max(car.scale, 0.6);
+  for (const [tag, on, y] of [[totalTag, live, above], [scoreTag, live && score.hold > 0, above + 0.115]]) {
+    tag.mesh.visible = on; tag.mesh.position.set(car.x, y, car.z); tag.mesh.lookAt(head.position);
+  }
   renderer.render(scene, camera);
 }
 
@@ -339,10 +529,10 @@ const button = $('enter'), status = $('status');
 renderer.xr.addEventListener('sessionstart', () => {
   document.body.classList.add('in-ar'); preview.visible = false; scene.background = null;
   for (const o of cones.splice(0)) world.remove(o.mesh);
-  skids.clear(); room.reset(); room.setWalls([]); room.found = false;
-  Object.assign(ar, { helpOn: true, helpPlaced: false, seconds: 0 }); startPlacing(); model.root.visible = false;
+  skids.clear(); fx.clear(); heatFX.clear(); portalFX.clear(); fx.warmUp(); room.reset(); room.setWalls([]); room.sides = []; room.roofs = []; room.found = false;
+  Object.assign(ar, { seconds: 0, scanAsked: false, tipLeft: 0 }); startPlacing(); model.root.visible = false;
   // Holding the Meta button moves the origin, so ask for a new spot.
-  renderer.xr.getReferenceSpace().addEventListener('reset', () => { room.reset(); skids.clear(); startPlacing(); ar.helpPlaced = false; });
+  renderer.xr.getReferenceSpace().addEventListener('reset', () => { room.reset(); skids.clear(); fx.clear(); heatFX.clear(); portalFX.clear(); startPlacing(); });
 });
 renderer.xr.addEventListener('sessionend', () => { document.body.classList.remove('in-ar'); keys.clear(); sound.silence(); enterPreview(); resize(); checkAR(); });
 
@@ -367,4 +557,4 @@ async function checkAR() {
 }
 checkAR(); navigator.xr?.addEventListener?.('devicechange', checkAR);
 
-if (new URLSearchParams(location.search).has('debug')) globalThis.rc = { car, room, cones, score, ar, scene, camera, shade, help, renderer, tick };
+if (new URLSearchParams(location.search).has('debug')) globalThis.rc = { portals, heatFX, portalFX, sound, rain, addPoints, drift, powers, fx, totalTag, scoreTag, choose, car, room, cones, score, ar, lift, grid, menu, menuItems, menuState, model, world, scene, camera, shade, help, renderer, tick };
