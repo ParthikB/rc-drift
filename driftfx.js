@@ -64,7 +64,7 @@ export class DriftFX {
     this.model.setHeat(heat, spin, beat);
 
     this.color.set(HEAT[Math.max(2, Math.round(heat))] ?? '#fff'); if (full) this.color.setHSL(spin, 1, 0.6);
-    this.aura.visible = heat > 2.5 || warm; this.aura.position.set(car.x, 0.0035, car.z); this.aura.scale.setScalar(k * (0.75 + heat * 0.07 + beat * 0.12));
+    this.aura.visible = heat > 2.5 || warm; this.aura.position.set(car.x, 0.0035 + car.y * k, car.z); this.aura.scale.setScalar(k * (0.75 + heat * 0.07 + beat * 0.12));
     const u = this.aura.material.uniforms; u.k.value = Math.max(0, heat - 2.5) * 0.3 * (0.65 + 0.35 * beat); u.now.value = now; u.color.value.copy(this.color);
 
     const on = moving && level > 0;

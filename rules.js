@@ -38,13 +38,15 @@ export class DriftScore {
     return points >= 100 ? { type, points, links } : null;
   }
 
-  update(dt, car, { double = false, shield = false } = {}) {
+  // flying: the car is in the air, so the drift is kept safe but earns nothing until it lands.
+  update(dt, car, { double = false, shield = false, flying = false } = {}) {
     this.grace -= dt;
     if (car.impact > 0.5 && this.raw > 0 && this.grace <= 0) {
       if (!shield) return this.finish('crash');
       // Don't spend the shield on a drift too small to bank.
       if (this.points >= 100) { this.grace = 1; return { type: 'saved', points: this.points }; }
     }
+    if (flying) return null;
     const angle = Math.abs(car.slip) * 180 / Math.PI;
     if (angle > 14 && car.speed > 0.6) {
       const side = Math.sign(car.slip);
@@ -61,18 +63,39 @@ export class DriftScore {
   }
 }
 
-const gap = (w, x, z) => {
+export const AIR = { least: 0.24, pays: 800, police: 500, moment: 0.45 };
+// Points for air time. Landing in a drift, or catching one just after, pays double.
+export class AirTime {
+  constructor() { this.clear(); }
+  clear() { this.jump = null; }
+
+  // over: how many police cars the player is above right now.
+  update(dt, car, over = 0) {
+    const flying = car.flight > 0, drifting = Math.abs(car.slip) > 14 * Math.PI / 180 && car.speed > 0.6;
+    if (car.flight >= AIR.least || (car.landing?.time ?? 0) >= AIR.least) this.jump = this.jump && this.jump.left === null ? this.jump : { time: 0, over: 0, left: null };
+    const { jump } = this; if (!jump) return null;
+    if (car.impact > 0.5) { this.clear(); return { type: 'spoiled' }; }
+    if (flying && jump.left === null) { jump.time = car.flight; jump.over = Math.max(jump.over, over); return null; }
+    if (jump.left === null) { jump.time = car.landing?.time ?? jump.time; jump.left = AIR.moment; }
+    jump.left -= dt;
+    if (!drifting && jump.left > 0) return null;
+    this.clear();
+    return { type: 'air', time: jump.time, over: jump.over, drift: drifting, points: round10(jump.time * AIR.pays * (drifting ? 2 : 1)) + jump.over * AIR.police };
+  }
+}
+
+export const gap = (w, x, z) => {
   const ex = w.bx - w.ax, ez = w.bz - w.az;
   const t = clamp(((x - w.ax) * ex + (z - w.az) * ez) / (ex * ex + ez * ez || 1), 0, 1);
   return Math.hypot(x - w.ax - ex * t, z - w.az - ez * t);
 };
-const inside = (shape, x, z) => shape.reduce((odd, [ax, az], i) => {
+export const inside = (shape, x, z) => shape.reduce((odd, [ax, az], i) => {
   const [bx, bz] = shape[(i + 1) % shape.length];
   return (az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax ? !odd : odd;
 }, false);
 
 // Shortest distance between a wall and the straight line from (x0, z0) to (x1, z1).
-function lineGap(w, x0, z0, x1, z1) {
+export function lineGap(w, x0, z0, x1, z1) {
   const side = (ax, az, bx, bz, px, pz) => (bx - ax) * (pz - az) - (bz - az) * (px - ax);
   if (side(x0, z0, x1, z1, w.ax, w.az) * side(x0, z0, x1, z1, w.bx, w.bz) < 0 &&
       side(w.ax, w.az, w.bx, w.bz, x0, z0) * side(w.ax, w.az, w.bx, w.bz, x1, z1) < 0) return 0;

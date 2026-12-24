@@ -117,7 +117,7 @@ class Bubble {
       u.power.value = this.on * (active && left < 2 ? 0.55 + 0.45 * Math.sign(Math.sin(left * 22)) : 1);
       const k = car.scale * (this.on + 0.35 * Math.sin(this.on * Math.PI)) || 1e-4;
       this.mesh.scale.set(0.185 * k, 0.165 * k, 0.315 * k); u.lift.value = 0.36;
-      this.mesh.position.set(car.x, 0.06 * k, car.z); this.mesh.rotation.y = car.yaw;
+      this.mesh.position.set(car.x, 0.06 * k + car.y * car.scale, car.z); this.mesh.rotation.y = car.yaw;
     }
     this.mesh.visible = u.power.value > 0 || warm;
   }
@@ -360,7 +360,7 @@ export class PowerFX {
     const s = Math.sin(car.yaw), c = Math.cos(car.yaw), k = car.scale;
     for (let i = 0; i < count; i++) {
       const side = (i % 2 ? 0.048 : -0.048) * k, back = -0.23 * k, v = rand(0.8, 2.7), w = rand(-0.45, 0.45);
-      this.sparks.emit(car.x + s * back + c * side, 0.03 * k, car.z + c * back - s * side,
+      this.sparks.emit(car.x + s * back + c * side, (0.03 + car.y) * k, car.z + c * back - s * side,
         car.vx * k - s * v + c * w, rand(0.1, 0.9), car.vz * k - c * v - s * w,
         [this.blue, this.white, this.orange][i % 3], rand(0.25, 0.7));
     }
@@ -390,7 +390,7 @@ export class PowerFX {
 
     const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
     this.flare.visible = this.power > 0 || warm;
-    this.flare.position.set(car.x - s * 0.33 * k, 0.005, car.z - c * 0.33 * k); this.flare.scale.setScalar(k * (0.9 + 0.3 * this.power));
+    this.flare.position.set(car.x - s * 0.33 * k, 0.005 + car.y * k, car.z - c * 0.33 * k); this.flare.scale.setScalar(k * (0.9 + 0.3 * this.power));
     this.flare.material.uniforms.k.value = this.power * (0.75 + 0.15 * Math.sin(now * 71) + 0.1 * Math.sin(now * 43));
 
     // One draining ring for each power that is on, the newest outside the others.
@@ -399,17 +399,17 @@ export class PowerFX {
       const on = powers.has(t.power); t.ring.visible = on || warm;
       if (!on) { t.size = 1; t.ring.scale.setScalar(warm ? 1e-4 : k); continue; }
       t.size += (1 + slot++ * 0.13 - t.size) * (1 - Math.exp(-dt * 10));
-      t.ring.position.set(car.x, 0.0045, car.z); t.ring.scale.setScalar(k * t.size); t.ring.material.uniforms.k.value = powers.fraction(t.power);
+      t.ring.position.set(car.x, 0.0045 + car.y * k, car.z); t.ring.scale.setScalar(k * t.size); t.ring.material.uniforms.k.value = powers.fraction(t.power);
     }
 
-    const burning = nitro && playing && throttle > 0.1 && car.speed > 0.25, moving = playing && car.speed > 0.35;
+    const burning = nitro && playing && throttle > 0.1 && car.speed > 0.25, moving = playing && car.speed > 0.35 && !car.raised, scorch = burning && !car.raised;
     for (const i of [0, 1]) {
       const side = (i ? -0.083 : 0.083) * k, back = -0.125 * k;
       const x = car.x + c * side + s * back, z = car.z - s * side + c * back;
       const across = Math.abs(car.slip) > 0.9 ? [s, c] : [c, -s];
-      this.tracks.add(i, x, z, across[0] * FIRE_TRACK.width * k, across[1] * FIRE_TRACK.width * k, burning ? 0.55 + 0.45 * throttle : 0, now);
+      this.tracks.add(i, x, z, across[0] * FIRE_TRACK.width * k, across[1] * FIRE_TRACK.width * k, scorch ? 0.55 + 0.45 * throttle : 0, now);
       this.grooves.add(i, x, z, across[0] * ICE_TRACK.width * k, across[1] * ICE_TRACK.width * k, ice && moving ? 0.45 + 0.4 * heat : 0, now);
-      if (burning && Math.random() < dt * 26) this.fire.emit(x, z, car.vx * k * 0.3, car.vz * k * 0.3, 1.15, 0.5 * k);
+      if (scorch && Math.random() < dt * 26) this.fire.emit(x, z, car.vx * k * 0.3, car.vz * k * 0.3, 1.15, 0.5 * k);
       if (ice && moving) {
         if (Math.random() < dt * (10 + 50 * heat)) this.snow.emit(x, z, car.vx * k * 0.8, car.vz * k * 0.8, 0.7 + 0.5 * heat, 0.9 * k);
         if (Math.random() < dt * (6 + 60 * heat)) this.sparks.emit(x, 0.01, z, car.vx * k * 0.5 + rand(-0.5, 0.5), rand(0.4, 1.5), car.vz * k * 0.5 + rand(-0.5, 0.5), Math.random() < 0.5 ? this.white : this.blue, rand(0.3, 0.7));
