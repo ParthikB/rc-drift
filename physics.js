@@ -18,6 +18,9 @@ export const TUNE = {
   wheelMass: 0.16,                  // rear wheel inertia relative to the car
   inertia: 0.0175,                  // yaw inertia / mass
   drag: 0.32, roll: 0.25,
+  nitro: 3.2, nitroTop: 5,          // extra push (m/s²), up to this speed
+  iceFront: 0.7, iceSide: 0.45, iceDrag: 0.3, // on ice: grip and drag left. Drive is kept, so the car glides,
+  iceSpin: 2.6,                      // and spinning is damped harder, so it stays catchable
   steer: 0.56, steerLimit: 1.0, steerRate: 11,
   gyro: 0.92, yawDamp: 0.055,       // the drift gyro real RC drift cars carry
 };
@@ -30,7 +33,7 @@ export class DriftCar {
   place(x, z, yaw) {
     Object.assign(this, {
       x, z, yaw, vx: 0, vz: 0, yawRate: 0, wheel: 0, steer: 0,
-      forward: 0, left: 0, speed: 0, slip: 0, rearSlip: 0, frontSlip: 0,
+      forward: 0, left: 0, speed: 0, slip: 0, hitX: 0, hitZ: 0, rearSlip: 0, frontSlip: 0,
       accelForward: 0, accelLeft: 0, wheelTurn: 0, frontTurn: 0, impact: 0,
     });
   }
@@ -38,13 +41,20 @@ export class DriftCar {
   update(dt, input, walls = []) {
     this.impact = 0;
     const n = Math.max(1, Math.round(clamp(dt, 0, 0.1) / STEP));
+    // A scanned room has thousands of segments, so only test the ones within reach this frame.
+    const reach = (CAR.length + this.speed * dt) * this.scale + 0.2;
+    walls = walls.filter(w => {
+      const ex = w.bx - w.ax, ez = w.bz - w.az, px = this.x - w.ax, pz = this.z - w.az;
+      const t = clamp((px * ex + pz * ez) / (ex * ex + ez * ez || 1), 0, 1);
+      return Math.hypot(px - ex * t, pz - ez * t) < reach;
+    });
     for (let i = 0; i < n; i++) {
       this.#tyres(STEP, input);
       if (i % 2) this.#collide(walls);
     }
   }
 
-  #tyres(dt, { throttle = 0, brake = 0, steer = 0, handbrake = false }) {
+  #tyres(dt, { throttle = 0, brake = 0, steer = 0, handbrake = false, nitro = false, ice = false }) {
     const T = TUNE, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     const u = this.vx * s + this.vz * c;         // forward speed
     const v = this.vx * c - this.vz * s;         // leftward speed
@@ -64,7 +74,7 @@ export class DriftCar {
     const cd = Math.cos(this.steer), sd = Math.sin(this.steer);
     const vf = v + CAR.front * r;
     const sideF = vf * cd - u * sd;
-    const push = -T.gripFront * loadF * Math.tanh(sideF / T.slipFront);
+    const push = -T.gripFront * (ice ? T.iceFront : 1) * loadF * Math.tanh(sideF / T.slipFront);
     let fu = -push * sd, fv = push * cd;
     let torque = CAR.front * push * cd;
 
@@ -81,18 +91,20 @@ export class DriftCar {
     const slipU = this.wheel - u, slipV = -vr, slip = Math.hypot(slipU, slipV);
     const grip = (handbrake ? T.gripHandbrake : T.gripRear) * loadR;
     const k = slip > 1e-6 ? grip * Math.tanh(slip / T.slipRear) / slip : 0;
-    const ru = k * slipU, rv = k * slipV;
+    const ru = k * slipU, rv = k * slipV * (ice ? T.iceSide : 1);
     this.wheel += (drive - ru) / T.wheelMass * dt;
     fu += ru; fv += rv;
     torque -= CAR.rear * rv;
 
-    fu -= T.drag * u + T.roll * Math.tanh(u * 8);
-    fv -= T.drag * v;
+    if (nitro && u < T.nitroTop) fu += T.nitro * throttle;
+    const drag = T.drag * (ice ? T.iceDrag : 1);
+    fu -= drag * u + T.roll * Math.tanh(u * 8);
+    fv -= drag * v;
 
     this.vx += (fu * s + fv * c) * dt;
     this.vz += (fu * c - fv * s) * dt;
     this.yawRate += torque / T.inertia * dt;
-    this.yawRate *= 1 - 0.9 * dt;
+    this.yawRate *= 1 - (ice ? T.iceSpin : 0.9) * dt;
     this.yaw += this.yawRate * dt;
     this.x += this.vx * this.scale * dt;
     this.z += this.vz * this.scale * dt;
@@ -133,7 +145,7 @@ export class DriftCar {
         const j = -(1 + 0.25) * hit / (1 + arm * arm / TUNE.inertia);
         this.vx += j * nx; this.vz += j * nz;
         this.yawRate += j * arm / TUNE.inertia * 0.6;
-        this.impact = Math.max(this.impact, -hit);
+        if (-hit > this.impact) { this.impact = -hit; this.hitX = -nx; this.hitZ = -nz; }
       }
     }
   }
