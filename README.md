@@ -26,14 +26,16 @@ To try it without a headset, open `http://localhost:8080` on your computer. `pyt
 
 ## Controls
 
-| Quest | Keyboard | Action |
-|---|---|---|
-| Right trigger | W | Throttle |
-| Left trigger | S | Brake, then reverse |
-| Either stick | A, D | Steer |
-| Right grip | Space | Handbrake |
-| Left grip | E | Escape the police, once the bar is full |
-| A, B, X or Y | | Open or close Options |
+| Quest | Gamepad | Keyboard | Action |
+|---|---|---|---|
+| Right trigger | Right trigger | W | Throttle |
+| Left trigger | Left trigger | S | Brake, then reverse |
+| Either stick | Left stick | A, D | Steer |
+| Right grip | A | Space | Handbrake |
+| Left grip | Y | E | Escape the police, once the bar is full |
+| A, B, X or Y | Start | | Open or close Options |
+
+**Gamepad:** connect it to the headset or computer, open the game and press any button. The start page names the pad when it finds it. If the name appears with a warning about mixed-up buttons, switch the pad to X-Input mode. In AR, keep the right Touch controller nearby: you still point with it to place the car and ramps and to choose options. A USB receiver needs a USB-C adapter to fit the headset, and not every pad is supported by the Quest.
 
 **Options** in the headset is a panel you point at. It moves the car, changes its paint and size, raises or lowers it to meet your floor, adds and clears cones and ramps, matches your room's light, rescans the room, turns boundaries, power-ups, police and music on or off, and resets the score. The Quest allows one scan each time you enter AR.
 
@@ -95,6 +97,7 @@ Moving the car, rescanning the room or turning Police off ends the chase, and th
 | `app/car.js` | The car and cone models, built in code |
 | `app/effects.js` | Tyre marks, smoke and synthesised sound |
 | `app/music.js` | The soundtrack: its instruments, its tune, and how it follows your drift |
+| `app/gamepad.js` | Reads an ordinary gamepad, and rumbles it |
 | `app/room.js` | Turns the headset's room scan into walls, and hides the car behind furniture |
 | `app/light.js` | Works out where your lamp is and how it lights the car |
 | `app/roomlight.js` | Draws the shadow, shine and reflections that light makes |

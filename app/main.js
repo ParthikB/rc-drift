@@ -3,6 +3,7 @@ import { DriftCar } from './physics.js';
 import { PAINTS, createCar, createCone } from './car.js';
 import { SkidMarks, Smoke, Sound } from './effects.js';
 import { Room } from './room.js';
+import { Pad, blend } from './gamepad.js';
 import { HELI, Helicopter } from './helicopter.js';
 import { HelicopterFX } from './helifx.js';
 import { Course, MOST, Ramp } from './ramps.js';
@@ -198,7 +199,8 @@ function announce(main, sub, { color, fill, hold = 1.6, lock = 0 } = {}) { score
 
 const addPoints = n => { score.total += n; save('rc-drift-total', score.total); };
 const earn = n => { const kept = chase.bank(n); if (kept) addPoints(kept); }; // during a chase it goes in the pot instead
-const buzzBoth = (power, ms) => { if (ar.pads) for (const p of Object.values(ar.pads)) buzz(p, power, ms); };
+// In whatever you're holding: a pad in use, or both Touch controllers.
+const buzzBoth = (power, ms) => { if (pad.using && pad.found) pad.rumble(power, ms); else if (ar.pads) for (const p of Object.values(ar.pads)) buzz(p, power, ms); };
 
 // Put the car somewhere: on top, if there's a ramp there.
 function stand(x, z, yaw) {
@@ -324,7 +326,7 @@ function updatePolice(dt, smoky) {
       else { rain.cones = rain.cones.filter(o => o !== e.cone); fx.cone({ type: 'pop', x: e.cone.x, y: 0, z: e.cone.z }, car, false); }
       sound.thud(0.7);
     }
-    if (e.type === 'ready') { sound.chime([784, 1175, 1568]); announce('ESCAPE READY', renderer.xr.isPresenting ? 'SQUEEZE LEFT GRIP, OR STAY FOR MORE' : 'PRESS E, OR STAY FOR MORE', { color: '#7dff9a', hold: 2.4, lock: 1.4 }); buzzBoth(0.6, 160); }
+    if (e.type === 'ready') { sound.chime([784, 1175, 1568]); announce('ESCAPE READY', pad.using ? 'PRESS Y, OR STAY FOR MORE' : renderer.xr.isPresenting ? 'SQUEEZE LEFT GRIP, OR STAY FOR MORE' : 'PRESS E, OR STAY FOR MORE', { color: '#7dff9a', hold: 2.4, lock: 1.4 }); buzzBoth(0.6, 160); }
     if (e.type === 'shielded') { powers.use('shield'); fx.saved(car); announce('SAVED!', 'THE SHIELD THREW THEM OFF', { color: '#d3b0ff', hold: 1.8, lock: 1 }); buzzBoth(1, 220); }
     if (e.type === 'busted') {
       const lost = e.lost + drift.points; drift.reset(); sound.music.crash(); sound.powerDown(); buzzBoth(1, 400);
@@ -380,7 +382,7 @@ function updateCones(dt) {
 }
 
 // ---------- Input ----------
-const keys = new Set();
+const keys = new Set(), pad = new Pad();
 const NONE = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 let input = { ...NONE }, keySteer = 0;
 addEventListener('keydown', e => {
@@ -394,7 +396,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyP') model.nextPaint();
     if (e.code === 'KeyC') dropCone(car.x + Math.sin(car.yaw) * 0.8, car.z + Math.cos(car.yaw) * 0.8);
   }
-  keys.add(e.code);
+  keys.add(e.code); pad.using = false;
 });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -409,19 +411,22 @@ function readKeys(dt) {
 let held = new Set();
 function readPads(session) {
   const pads = {}, pressed = new Set(), now = {};
+  // Bare hands can point and pinch in the menu, but holding a gamepad must not look like a pinch on the throttle.
+  const bare = s => !!s && (!!s.hand || s.profiles?.some(p => p.includes('hand')));
   for (const s of session.inputSources) if (s.gamepad?.axes.length >= 4 && s.handedness !== 'none') pads[s.handedness] = s;
   const button = (side, i) => pads[side]?.gamepad.buttons[i];
   for (const [name, side, i] of [['trigger', 'right', 0], ['a', 'right', 4], ['b', 'right', 5], ['x', 'left', 4], ['y', 'left', 5], ['grip', 'left', 1]])
     if (button(side, i)?.pressed) { pressed.add(name); if (!held.has(name)) now[name] = true; }
   held = pressed;
   now.options = now.a || now.b || now.x || now.y;
-  const axis = side => { const v = pads[side]?.gamepad.axes[2] ?? 0, a = Math.max(0, Math.abs(v) - 0.12) / 0.88; return Math.sign(v) * a ** 1.4; };
+  const axis = side => { const v = bare(pads[side]) ? 0 : pads[side]?.gamepad.axes[2] ?? 0, a = Math.max(0, Math.abs(v) - 0.12) / 0.88; return Math.sign(v) * a ** 1.4; };
   const l = axis('left'), r = axis('right');
+  const pull = (side, i) => bare(pads[side]) ? 0 : button(side, i)?.value ?? 0;
   return {
     pads, now, found: Object.keys(pads).length > 0,
     drive: {
-      throttle: button('right', 0)?.value ?? 0, brake: button('left', 0)?.value ?? 0,
-      steer: -(Math.abs(l) > Math.abs(r) ? l : r), handbrake: (button('right', 1)?.value ?? 0) > 0.5,
+      throttle: pull('right', 0), brake: pull('left', 0),
+      steer: -(Math.abs(l) > Math.abs(r) ? l : r), handbrake: pull('right', 1) > 0.5,
     },
   };
 }
@@ -553,7 +558,10 @@ function updateAR(frame, dt) {
   const view = frame.getViewerPose(space); if (view) setPose(head, view);
   if (view) alive?.ok();
   try { room.scan(frame, space, dt); } catch (e) { report(e); }
-  const { pads, now, found, drive } = readPads(session);
+  const { pads, now, found, drive: touch } = readPads(session), other = pad.read(session.visibilityState === 'visible'), drive = blend(touch, other.drive);
+  if (touch.throttle > 0.1 || touch.brake > 0.1 || touch.handbrake || Math.abs(touch.steer) > 0.2 || now.trigger || now.options) pad.using = false;
+  now.options ||= other.now.options;
+  if (pad.using && ar.placed && !ar.padSeen) { ar.padSeen = true; announce('GAMEPAD READY', 'RIGHT TRIGGER DRIVES', { color: '#8fe6ff', hold: 2 }); }
   ar.seconds += dt; ar.tipLeft -= dt; ar.pads = pads;
   if (view && !ar.helpPlaced) { putInFront(help.mesh, 1.35); ar.helpPlaced = true; }
   const pose = pads.right && frame.getPose(pads.right.targetRaySpace, space);
@@ -590,7 +598,7 @@ function updateAR(frame, dt) {
   const driving = ar.mode === 'driving' && !ar.menu;
   input = driving && view ? { ...drive, throttle: ar.waitRelease ? 0 : drive.throttle } : { ...NONE };
 
-  if (driving && now.grip) getAway();
+  if (driving && (now.grip || other.now.escape)) getAway();
   model.root.visible = ar.placed || !!ar.aim;
   ring.visible = !ar.placed && !!ar.aim; room.outline.visible = !driving && bounds;
   room.occluders.visible = bounds; // with boundaries off, nothing hides the car either
@@ -604,16 +612,20 @@ function updateAR(frame, dt) {
   cursor.visible = ar.menu && !!pose && ar.pointAt > 0;
   if (cursor.visible) cursor.position.copy(hand.position).addScaledVector(forward, ar.pointAt);
 
-  menu.mesh.visible = ar.menu && found;
-  if (menu.mesh.visible) menu.show(menuState(), ar.hover, roomNote(session));
-  help.mesh.visible = !found || (!ar.menu && ar.mode !== 'driving');
-  if (!found) help.show('Controllers needed', 'Pick up your Touch controllers to drive.');
+  menu.mesh.visible = ar.menu && (found || pad.found);
+  if (menu.mesh.visible) menu.show(menuState(), ar.hover, pose || ar.tipLeft > 0 ? roomNote(session) : 'Pick up the right Touch controller to choose, or press Start to close.');
+  // With a gamepad, the Touch controllers are only needed for pointing.
+  const lost = pad.found ? !pose && !ar.menu && ar.mode !== 'driving' : !found;
+  help.mesh.visible = lost || (!ar.menu && ar.mode !== 'driving');
+  if (lost && pad.found) help.show('Pick up the right Touch controller', ar.mode === 'placing' ? 'Point to place the car. Then drive with your gamepad.' : 'Point with it, or press Start to go back to driving.');
+  else if (lost) help.show('Controllers needed', 'Pick up your Touch controllers to drive.');
   else if (ar.mode === 'cones') help.show('Point at the floor, pull right trigger', "Each pull drops a cone. Press A when you're done.");
   else if (ar.mode === 'ramps') help.show('Point at the floor, pull right trigger', rampNote());
   else if (ar.mode === 'light') help.show('Point at your lamp, pull right trigger', 'A window works too. Press A to cancel.');
   else help.show('Point at the floor, pull right trigger', roomNote(session));
 
-  if (car.impact > 0.4) { buzz(pads.left, car.impact * 0.4, 90); buzz(pads.right, car.impact * 0.4, 90); }
+  if (pad.using && pad.found) { if (car.impact > 0.4) pad.rumble(car.impact * 0.6, 110); }
+  else if (car.impact > 0.4) { buzz(pads.left, car.impact * 0.4, 90); buzz(pads.right, car.impact * 0.4, 90); }
   else if (driving && powers.has('nitro') && input.throttle > 0.1) { buzz(pads.left, 0.25, 20); buzz(pads.right, 0.45, 20); }
   else if (driving && Math.abs(car.slip) > 0.3 && car.speed > 0.6) buzz(pads.right, 0.08, 20);
   return ar.placed;
@@ -653,8 +665,14 @@ function enterPreview() {
   skids.clear(); fx.clear(); heatFX.clear(); portalFX.clear(); placePreview();
   for (const [x, z] of [[-0.2, 0.5], [1.3, 0.5]]) dropCone(x, z);
 }
+const padLine = document.getElementById('gamepad');
 function updatePreview(dt) {
-  input = readKeys(dt);
+  const other = pad.read(document.visibilityState === 'visible'); input = blend(readKeys(dt), other.drive);
+  if (pad.using && !sound.ctx && navigator.userActivation?.hasBeenActive) sound.start();
+  if (other.now.escape) getAway();
+  if (car.impact > 0.4) pad.rumble(car.impact * 0.6, 110);
+  const line = !pad.found ? '' : pad.odd ? `${pad.name} found, but its buttons may be mixed up. Switch it to X-Input mode.` : `${pad.name} connected. Right trigger drives, left stick steers.`;
+  if (line !== padLine.textContent) { padLine.textContent = line; padLine.hidden = !line; }
   const them = chase.here ? chase.cop : chase.units[0].door ?? car, pull = them === car ? 0 : 0.35; // keep the police in view
   rampFX.preview(null, null);
   look.lerp(new THREE.Vector3((car.x + (them.x - car.x) * pull) * 0.75, heli.here ? 0.42 : 0.05, (car.z + (them.z - car.z) * pull) * 0.75), 1 - Math.exp(-dt * 3));
@@ -762,7 +780,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   document.body.classList.add('in-ar'); preview.visible = false; scene.background = null;
   for (const o of cones.splice(0)) world.remove(o.mesh);
   clearRamps(); skids.clear(); fx.clear(); heatFX.clear(); portalFX.clear(); fx.warmUp(); recallLamp(renderer.xr.getSession()); room.reset(); room.setWalls([]); room.sides = []; room.roofs = []; room.found = false;
-  Object.assign(ar, { seconds: 0, scanAsked: false, scanning: false, tipLeft: 0 }); startPlacing(); model.root.visible = false;
+  Object.assign(ar, { padSeen: false, seconds: 0, scanAsked: false, scanning: false, tipLeft: 0 }); startPlacing(); model.root.visible = false;
   followOrigin(renderer.xr.getReferenceSpace());
 });
 renderer.xr.addEventListener('sessionend', () => { alive?.stop(); alive = null; clearInterval(watch); document.body.classList.remove('in-ar'); keys.clear(); sound.silence(); enterPreview(); resize(); checkAR(); });
@@ -790,4 +808,4 @@ async function checkAR() {
 }
 checkAR(); navigator.xr?.addEventListener?.('devicechange', checkAR);
 
-if (new URLSearchParams(location.search).has('debug')) globalThis.rc = { heli, heliFX, course, rampFX, air, addRamp, Ramp, chase, policeFX, chaseTag, getAway, portals, heatFX, portalFX, sound, rain, addPoints, drift, powers, fx, totalTag, scoreTag, choose, car, room, cones, score, ar, lift, grid, menu, menuItems, menuState, model, world, scene, camera, light, pin, help, renderer, tick };
+if (new URLSearchParams(location.search).has('debug')) globalThis.rc = { pad, heli, heliFX, course, rampFX, air, addRamp, Ramp, chase, policeFX, chaseTag, getAway, portals, heatFX, portalFX, sound, rain, addPoints, drift, powers, fx, totalTag, scoreTag, choose, car, room, cones, score, ar, lift, grid, menu, menuItems, menuState, model, world, scene, camera, light, pin, help, renderer, tick };
