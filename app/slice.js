@@ -41,6 +41,16 @@ export function slice(v, index, height) {
   return walls;
 }
 
+// Leaves out specks: separate bits of outline smaller than `least` across, which are scan noise and not something to hit.
+export function withoutSpecks(walls, least = 0.035) {
+  const key = (x, z) => `${Math.round(x * 500)},${Math.round(z * 500)}`, parent = walls.map((_, i) => i), first = new Map();
+  const root = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  walls.forEach((w, i) => { for (const k of [key(w.ax, w.az), key(w.bx, w.bz)]) if (first.has(k)) parent[root(i)] = root(first.get(k)); else first.set(k, i); });
+  const size = new Map();
+  walls.forEach((w, i) => { const r = root(i), b = size.get(r) ?? [1e9, 1e9, -1e9, -1e9]; size.set(r, [Math.min(b[0], w.ax, w.bx), Math.min(b[1], w.az, w.bz), Math.max(b[2], w.ax, w.bx), Math.max(b[3], w.az, w.bz)]); });
+  return walls.filter((_, i) => { const [x0, z0, x1, z1] = size.get(root(i)); return Math.max(x1 - x0, z1 - z0) >= least; });
+}
+
 // Triangles standing clear of the floor, so bumps in the scanned floor don't hide the wheels.
 export function above(v, index, height) {
   const out = [];

@@ -214,6 +214,16 @@ export class Sound {
     src.connect(tone).connect(g).connect(this.pan); src.start(t, Math.random(), length + 0.02);
   }
 
+  // Racing: the start lights, a boost strip, and the crowd when you beat your ghost.
+  light(green) { const f = green ? 1175 : 587; this.#note(f, f, green ? 0.55 : 0.2, 0.16, { type: 'square' }); this.#note(f / 2, f / 2, green ? 0.55 : 0.2, 0.2); }
+  strip() { this.#note(220, 1250, 0.28, 0.16, { type: 'sawtooth' }); this.#hiss('bandpass', 700, 4200, 0.35, 0.35, { Q: 1.5 }); }
+  cheer(power = 1) {
+    if (!this.ctx) return;
+    for (const [at, f, g] of [[0, 900, 0.16], [0.12, 1400, 0.2], [0.35, 1100, 0.18], [0.7, 1500, 0.13], [1.1, 1000, 0.09]]) this.#hiss('bandpass', f, f * 1.15, 1.5, g * power, { at, Q: 0.8 });
+    for (let i = 0; i < 34; i++) this.#hiss('bandpass', 1300 + Math.random() * 900, 900, 0.045, 0.16 * power * (1 - i / 50), { at: 0.1 + i * 0.055 + Math.random() * 0.05, Q: 1.4 });
+    for (let i = 0; i < 6; i++) { const f = 430 + Math.random() * 330, at = 0.05 + Math.random() * 0.6; this.#note(f, f * 1.7, 0.5, 0.035 * power, { type: 'sawtooth', at }); }
+    this.#note(1500, 2600, 0.22, 0.05 * power, { at: 0.5 }); this.#note(2600, 1700, 0.3, 0.05 * power, { at: 0.74 });
+  }
   coin() { const f = 1900 + Math.random() * 500; this.#note(f, f, 0.05, 0.06, { type: 'square' }); this.#note(f * 1.34, f * 1.34, 0.18, 0.06, { type: 'square', at: 0.05 }); }
   jackpot() { for (let i = 0; i < 9; i++) { const f = [1568, 1976, 2349, 3136][i % 4]; this.#note(f, f, 0.16, 0.08, { type: 'square', at: 0.08 + i * 0.055 }); } }
   powerUp() { this.#note(140, 900, 0.5, 0.25, { type: 'sawtooth' }); this.#note(280, 1800, 0.55, 0.12, { at: 0.04 }); this.#hiss('bandpass', 500, 5000, 0.5, 0.25, { Q: 3 }); }

@@ -40,3 +40,10 @@ test('rumbles while in use, and a weak one does not cut off a strong one', () =>
 test('two sets of controls work together', () => {
   assert.deepEqual(blend({ throttle: 0, brake: 0.2, steer: -0.1, handbrake: false }, { throttle: 0.7, brake: 0, steer: 0.5, handbrake: true }), { throttle: 0.7, brake: 0.2, steer: 0.5, handbrake: true });
 });
+
+test('a direction steps once, waits, then repeats, from the stick or the D-pad', () => {
+  const p = { id: 'Xbox', index: 0, mapping: 'standard', axes: [0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }, pad = new Pad(() => [p]), steps = n => Array.from({ length: n }, () => pad.read(true, 0.05).now.way).filter(Boolean);
+  p.axes[1] = 0.9; assert.deepEqual(steps(1), ['down']); assert.deepEqual(steps(6), []); assert.ok(steps(10).length >= 3); p.axes[1] = 0; assert.deepEqual(steps(3), []);
+  p.buttons[14] = { pressed: true, value: 1 }; assert.deepEqual(steps(3), ['left']);
+  p.buttons[0] = { pressed: true, value: 1 }; assert.equal(pad.read(true, 0.05).now.pick, true); assert.equal(pad.read(true, 0.05).now.pick, undefined); assert.ok(pad.down('pick')); p.buttons[1] = { pressed: true, value: 1 }; assert.ok(pad.read().now.back);
+});

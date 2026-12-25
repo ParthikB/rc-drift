@@ -2,3 +2,5 @@
 .cert/
 __pycache__/
 .DS_Store
+# A map of your own room
+room-scan.json

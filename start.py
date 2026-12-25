@@ -5,6 +5,7 @@
 """
 import functools
 import http.server
+import json
 import pathlib
 import shutil
 import socket
@@ -15,6 +16,7 @@ import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 CERTS = HERE / ".cert"
+SCAN = HERE / "room-scan.json"  # what the headset sees of your room, if you choose Save scan
 HTTP_PORT, HTTPS_PORT = 8080, 8443
 
 
@@ -24,6 +26,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        ok = self.path == "/scan" and 0 < size < 8_000_000
+        if ok:
+            try:
+                SCAN.write_text(json.dumps(json.loads(self.rfile.read(size))))
+            except (ValueError, OSError):
+                ok = False
+        self.send_response(204 if ok else 400)
+        self.end_headers()
 
     def log_message(self, *args):
         pass

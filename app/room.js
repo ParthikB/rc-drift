@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { above, meshFloor, slice } from './slice.js';
+import { above, meshFloor, slice, withoutSpecks } from './slice.js';
 
 // Turns the headset's room scan into floor-level walls for the car, and invisible
 // shapes that hide the car when it goes behind real furniture.
@@ -26,6 +26,12 @@ const loop = outline => outline.map(([ax, az], i) => {
   return { ax, az, bx, bz };
 });
 
+// A headset may give the mesh of the whole room another name.
+function wholeRoom(v) {
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < v.length; i++) { lo[i % 3] = Math.min(lo[i % 3], v[i]); hi[i % 3] = Math.max(hi[i % 3], v[i]); }
+  return (hi[0] - lo[0]) * (hi[2] - lo[2]) > 5 && hi[1] - lo[1] > 1.7;
+}
+
 function widest(points) {
   let best = 0, seg = null;
   for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) {
@@ -37,7 +43,7 @@ function widest(points) {
 
 export class Room {
   constructor() {
-    this.walls = []; this.sides = []; this.roofs = []; this.floorY = 0; this.ceiling = 2.4; this.found = false; this.timer = 0; this.seen = [];
+    this.walls = []; this.sides = []; this.roofs = []; this.floors = []; this.blocks = []; this.floorY = 0; this.ceiling = 2.4; this.found = false; this.timer = 0; this.seen = [];
     this.occluders = new THREE.Group();
     this.hide = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.outline = new THREE.LineSegments(new THREE.BufferGeometry(),
@@ -81,7 +87,7 @@ export class Room {
       if (kind === 'mesh') {
         if (!item.vertices?.length || !item.indices?.length) continue; // still being scanned
         const v = new THREE.BufferAttribute(Float32Array.from(item.vertices), 3).applyMatrix4(matrix);
-        if (/global/.test(label)) { scans.push({ v: v.array, index: item.indices }); continue; }
+        if (/global/.test(label) || wholeRoom(v.array)) { scans.push({ v: v.array, index: item.indices }); continue; }
         shapes.push({ kind, item, label, points: Array.from({ length: v.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(v, i)) });
       } else if (item.polygon?.length > 2) {
         shapes.push({ kind, item, label, points: [...item.polygon].map(q => new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(matrix)) });
@@ -110,6 +116,8 @@ export class Room {
 
     const walls = [];
     this.sides = []; // the real walls, where portals can open
+    this.floors = floors.map(s => s.points.map(p => [p.x, p.z]));
+    this.blocks = []; // furniture that is solid all the way through
     this.roofs = []; // table tops: the car fits under them, but power-ups would be hidden
     for (const s of shapes) {
       const ground = s.points.map(p => [p.x, p.z]);
@@ -122,17 +130,17 @@ export class Room {
         if (NOT_SOLID.test(s.label) || height < 0.05 || height > 1.6) continue;
         hideBehind(s.points, s.points.slice(2).flatMap((_, i) => [0, i + 1, i + 2]));
         if (DRIVE_UNDER.test(s.label)) this.roofs.push(hull(ground));
-        else if (height < 1) walls.push(...loop(hull(ground)));
+        else if (height < 1) { walls.push(...loop(hull(ground))); this.blocks.push(hull(ground)); }
       } else if (!NOT_SOLID.test(s.label) && !DRIVE_UNDER.test(s.label) && !/wall/.test(s.label)) {
         if (bottom > 0.15) continue;
         hideBehind(s.points, [...s.item.indices]);
-        walls.push(...loop(hull(ground)));
+        walls.push(...loop(hull(ground))); this.blocks.push(hull(ground));
       }
     }
     // The whole-room mesh adds what has no label: boxes, chairs, table legs.
     for (const { v, index } of scans) {
       const floor = meshFloor(v, index, this.floorY);
-      for (const h of SLICES) for (const w of slice(v, index, floor + h)) walls.push(w);
+      for (const h of SLICES) for (const w of withoutSpecks(slice(v, index, floor + h))) walls.push(w);
       const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(v, 3));
       g.setIndex(above(v, index, floor + 0.04));
       const m = new THREE.Mesh(g, this.hide); m.renderOrder = -10; this.occluders.add(m);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DriftCar } from '../app/physics.js';
-import { above, meshFloor, slice } from '../app/slice.js';
+import { above, meshFloor, slice, withoutSpecks } from '../app/slice.js';
 
 let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 
@@ -68,4 +68,9 @@ test('drives under the table between the legs', () => {
   car.scale = 0.7; car.place(-0.67, 0.4, Math.PI);
   for (let t = 0; t < 1.4; t += 1 / 72) car.update(1 / 72, { throttle: 0.5 }, walls);
   assert.ok(car.z < -0.6, `stopped at ${car.z}`);
+});
+
+test('specks of scan noise are dropped, but a table leg stays', () => {
+  const ring = (x, size) => [[0, 0], [size, 0], [size, size], [0, size]].map(([a, b], i, p) => ({ ax: x + a, az: b, bx: x + p[(i + 1) % 4][0], bz: p[(i + 1) % 4][1] }));
+  const left = withoutSpecks([...ring(0, 0.02), ...ring(1, 0.05)]); assert.equal(left.length, 4); assert.ok(left.every(w => w.ax >= 1));
 });

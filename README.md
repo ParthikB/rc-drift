@@ -32,10 +32,10 @@ To try it without a headset, open `http://localhost:8080` on your computer. `pyt
 | Left trigger | Left trigger | S | Brake, then reverse |
 | Either stick | Left stick | A, D | Steer |
 | Right grip | A | Space | Handbrake |
-| Left grip | Y | E | Escape the police, once the bar is full |
+| Left grip | Y | E | Escape the police, once the bar is full. In a race: back to the line |
 | A, B, X or Y | Start | | Open or close Options |
 
-**Gamepad:** connect it to the headset or computer, open the game and press any button. The start page names the pad when it finds it. If the name appears with a warning about mixed-up buttons, switch the pad to X-Input mode. In AR, keep the right Touch controller nearby: you still point with it to place the car and ramps and to choose options. A USB receiver needs a USB-C adapter to fit the headset, and not every pad is supported by the Quest.
+**Gamepad:** connect it to the headset or computer, open the game and press any button. The start page names the pad when it finds it. If the name appears with a warning about mixed-up buttons, switch the pad to X-Input mode. It works on its own in AR: in Options, the stick or D-pad moves, A picks and B goes back. To place the car or ramps, or draw a track, look at the floor and press A. A USB receiver needs a USB-C adapter to fit the headset, and not every pad is supported by the Quest.
 
 **Options** in the headset is a panel you point at. It moves the car, changes its paint and size, raises or lowers it to meet your floor, adds and clears cones and ramps, matches your room's light, rescans the room, turns boundaries, power-ups, police and music on or off, and resets the score. The Quest allows one scan each time you enter AR.
 
@@ -61,6 +61,19 @@ Drive through a floating token to pick up its power. A ring around the car shows
 | Ice | 8 s | Freezes the floor for much bigger slides |
 | Portals | 14 s | Opens two portals on your walls. Drive into one and out of the other. Mid-drift, it counts as a link |
 | Cone rain | 12 s | Cones fall from the ceiling. Smash them for 100 points each |
+
+## Racing your ghost
+
+Open **Race tracks** in Options and pick one. A road appears on your floor, bent to fit your room scan. Your first clean lap becomes a see-through ghost car. Beat it, and your new lap takes its place.
+
+- **Ready-made tracks:** Oval, Figure 8, Hairpins, and Room Tour, which follows the edge of your open floor. In a small room the car and road shrink to fit.
+- **Your own:** choose **Draw one**, then hold the trigger and trace a loop. Red parts are too tight or in the way, so draw over them. You can add ramps to it as well.
+- **Laps:** staying off the road for about a second, taking a short cut or opening Options means that lap doesn't count.
+- **Medals:** bronze, silver and gold depend on the track's length and corners.
+- **Boost strips:** drive over the yellow arrows for a push.
+- **Ghosts:** show your best lap, your best three, or none.
+
+Tracks and laps are saved in your browser with the room they belong to, for up to three rooms. A track always goes in the room you're standing in. If one doesn't fit properly, **Save scan** on the Race page writes what the headset sees to `room-scan.json` on your computer. It appears only when you play from `start.py`, and the file stays out of git. Police and power-ups stay away during a race. On a computer, press 1 to 4 to race, 5 to draw with the mouse (Enter when done), and 0 to stop.
 
 ## Ramps and jumps
 
@@ -92,6 +105,10 @@ Moving the car, rescanning the room or turning Police off ends the chase, and th
 | File | What it does |
 |---|---|
 | `app/physics.js` | Tyre grip, weight transfer, steering gyro, wall collisions, jumps and landings |
+| `app/track.js`, `app/track-worker.js` | The tracks, and bending them to fit the room, off the main thread |
+| `app/race.js` | Laps, ghosts, medals and boost strips |
+| `app/places.js` | Saves tracks and ghosts with the room they belong to |
+| `app/trackfx.js` | The road, the start gate and the ghost cars |
 | `app/ramps.js` | The ramps' shapes, where they fit, and the slope under each wheel |
 | `app/rampfx.js` | What the ramps look like |
 | `app/car.js` | The car and cone models, built in code |
